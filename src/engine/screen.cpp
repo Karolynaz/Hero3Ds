@@ -2111,7 +2111,7 @@ namespace fheroes2
                     threeDS::copyBattleTopIndexed( display.image(), display.width(), display.height(), battle3DSFooter.y, frame.frozenTop.data(), vx, vy );
                 else
                     threeDS::copyScaledIndexed( display.image(), display.width(), display.height(), vx, vy, vw,
-                                                std::min( vh, std::max( 1, battle3DSFooter.y - vy ) ), frame.frozenTop.data() );
+                                                std::min<int>( vh, std::max<int>( 1, battle3DSFooter.y - vy ) ), frame.frozenTop.data() );
             }
             else if ( wasCastleView )
                 threeDS::copyScaledIndexed( display.image(), display.width(), display.height(), 0, 0, 640, 256, frame.frozenTop.data() );
