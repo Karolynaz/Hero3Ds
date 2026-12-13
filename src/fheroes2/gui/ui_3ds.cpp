@@ -280,8 +280,8 @@ namespace fheroes2
         const uint8_t embossColor = GetColorId( 248, 238, 220 );
         const uint8_t disabledInk = GetColorId( 82, 76, 70 );
 
-        const int32_t pad = ( width < 90 ) ? 4 : 8;
-        const int32_t focusPad = ( width < 90 ) ? 5 : 10;
+        const int32_t pad = ( width < 60 ) ? 2 : ( width < 90 ? 4 : 8 );
+        const int32_t focusPad = ( width < 60 ) ? 3 : ( width < 90 ? 5 : 10 );
         draw3DSButtonText( label, outDefault, pad, 0, inkColor, embossColor, true );
         draw3DSButtonText( label, outFocused, focusPad, 0, focusInk, embossColor, true );
         draw3DSButtonText( label, outPressed, pad, 1, inkColor, embossColor, false );
@@ -896,7 +896,7 @@ namespace fheroes2
             case 2:
                 show3DSMenu(
                     _( "Controls" ), { _( "Okay" ) }, {}, true,
-                    _( "Circle Pad: pointer / scroll text | D-pad: pan / menu | A: confirm | B: back | R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File.\nCastle: Circle Pad moves seamlessly between top buildings and bottom army slots; X Build, Y Well, L Town, Select Menu.\nBattle: 3D Depth Slider zooms view (1:1 to full field); L Side, X Spell, Y Skip, Select Menu." ) );
+                    _( "Circle Pad: pointer / scroll text; D-pad: pan / menu; A: confirm; B: back; R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File.\nCastle: Circle Pad moves seamlessly between top buildings and bottom army slots; X Build, Y Well, L Town, Select Menu.\nBattle: 3D Depth Slider zooms view (1:1 to full field); L Side, X Spell, Y Skip, Select Menu." ) );
                 break;
             case 3:
                 conf.switchToNextInterfaceType();

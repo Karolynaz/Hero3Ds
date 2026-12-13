@@ -7957,7 +7957,7 @@ void Battle::Interface::_redraw3DSBattleBottomPanel( const std::string & statusM
             line1 = _( "Battlefield" );
         }
         line2 = statusMsg.empty() ? _( "Aim with Circle Pad or Touchpad" ) : statusMsg;
-        line3 = _( "3D Slider: Zoom Out   |   L/R or Tap: Inspect" );
+        line3 = _( "3D Slider: Zoom - Tap Slot: Inspect" );
     }
 
     auto drawInfoLine = [&]( const std::string & str, const fheroes2::FontType & ft, const int32_t y ) {
