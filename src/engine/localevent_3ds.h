@@ -406,6 +406,7 @@ namespace EventProcessing
                     }
                 }
             }
+            const bool customDialogNav = nativeDialog && fheroes2::is3DSDialogCustomNav();
             using TouchTransition = fheroes2::input3DS::TouchGate::Transition;
             if ( touchTransition == TouchTransition::Press ) {
                 events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, _touch );
@@ -417,20 +418,20 @@ namespace EventProcessing
                 // Do not synthesize a click on modal controls when the lower
                 // screen becomes a frozen dashboard (or a blank screen).
                 events.resetStates( LocalEvent::MOUSE_PRESSED | LocalEvent::MOUSE_RELEASED | LocalEvent::DRAG_ONGOING );
-                if ( held & KEY_A ) {
+                if ( ( held & KEY_A ) && !customDialogNav ) {
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
                 }
             }
-            if ( !castleBuildView ) {
+            if ( !castleBuildView && !customDialogNav ) {
                 if ( down & KEY_A )
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
                 if ( down & KEY_R )
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_RIGHT, events.getMouseCursorPos() );
+                if ( up & KEY_A )
+                    events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
+                if ( up & KEY_R )
+                    events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_RIGHT, events.getMouseCursorPos() );
             }
-            if ( up & KEY_A )
-                events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
-            if ( up & KEY_R )
-                events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_RIGHT, events.getMouseCursorPos() );
 
             fheroes2::Key key = fheroes2::Key::NONE;
             const bool adventureView = !nativeDialog && !battleView && !castleView && !castleSubView && !castleBuildView && fheroes2::is3DSAdventureLayout();

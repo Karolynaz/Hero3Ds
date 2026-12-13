@@ -654,6 +654,61 @@ namespace fheroes2
                 return -1;
             }
 
+#if defined( TARGET_NINTENDO_3DS )
+            if ( !touchTracking && ( down & KEY_TOUCH ) ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const Point touchPt( tp.px, tp.py );
+                if ( touchPt.x >= listX && touchPt.x < listX + listW && touchPt.y >= listY && touchPt.y < listY + listH ) {
+                    touchTracking = true;
+                    touchMoved = false;
+                    touchStartY = touchPt.y;
+                    touchLastY = touchPt.y;
+                    const int hit = hitTestItem( touchPt );
+                    if ( hit >= 0 && items[hit].isEnabled ) {
+                        pressedIndex = hit;
+                        if ( selectedIndex != hit ) {
+                            selectedIndex = hit;
+                        }
+                        listDirty = true;
+                    }
+                }
+            }
+            else if ( touchTracking ) {
+                if ( held & KEY_TOUCH ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    const int32_t touchY = tp.py;
+                    if ( std::abs( touchY - touchStartY ) >= 6 ) {
+                        touchMoved = true;
+                        if ( pressedIndex != -1 ) {
+                            pressedIndex = -1;
+                            listDirty = true;
+                        }
+                    }
+                    if ( touchMoved && maxScroll > 0 ) {
+                        const int32_t dy = touchY - touchLastY;
+                        if ( dy != 0 ) {
+                            currentScroll = std::clamp<double>( currentScroll - dy, 0.0, static_cast<double>( maxScroll ) );
+                            targetScroll = currentScroll;
+                            listDirty = true;
+                        }
+                    }
+                    touchLastY = touchY;
+                }
+                else {
+                    const int releaseIdx = touchMoved ? -1 : pressedIndex;
+                    touchTracking = false;
+                    if ( pressedIndex != -1 ) {
+                        pressedIndex = -1;
+                        listDirty = true;
+                    }
+                    if ( releaseIdx >= 0 && items[releaseIdx].isEnabled ) {
+                        return releaseIdx;
+                    }
+                }
+            }
+#else
             const Point cursorPos = events.getMouseCursorPos();
             if ( events.isMouseLeftButtonPressedInArea( { listX, listY, listW, listH } ) ) {
                 touchTracking = true;
@@ -700,6 +755,7 @@ namespace fheroes2
                     }
                 }
             }
+#endif
 
             if ( !touchTracking && std::abs( targetScroll - currentScroll ) > 0.4 ) {
                 currentScroll += ( targetScroll - currentScroll ) * std::min( 1.0, dt * 15.0 );
@@ -824,7 +880,7 @@ namespace fheroes2
                         if ( abbr == conf.getGameLanguage() ) {
                             langInitial = static_cast<int>( i );
                         }
-                        languageLabels.emplace_back( abbr );
+                        languageLabels.emplace_back( abbr.empty() ? std::string( _( "English" ) ) : abbr );
                     }
                     const int selection = show3DSMenu( _( "Language" ), languageLabels, {}, true, _( "Select the game language." ), langInitial );
                     if ( selection >= 0 ) {
