@@ -92,7 +92,17 @@ protected:
         }
         const auto camera = fheroes2::get3DSBattleCamera();
         const auto footer = fheroes2::get3DSBattleFooter();
-        const fheroes2::threeDS::BattleFrame battle{ fheroes2::is3DSBattleView(), camera.x, camera.y, footer.y, footer.height, fheroes2::get3DSBattleSnapshot() };
+        int battleBottomW = 0;
+        int battleBottomH = 0;
+        const uint8_t * battleBottom = fheroes2::get3DSBattleBottomPanel( battleBottomW, battleBottomH );
+        const fheroes2::threeDS::BattleFrame battle{ fheroes2::is3DSBattleView(),
+                                                     camera.x,
+                                                     camera.y,
+                                                     footer.y,
+                                                     footer.height,
+                                                     fheroes2::get3DSBattleSnapshot(),
+                                                     fheroes2::get3DSBattleZoom(),
+                                                     ( battleBottomW == 320 && battleBottomH == 240 ) ? battleBottom : nullptr };
         const auto viewport = fheroes2::get3DSDialogViewport();
         const auto focus = fheroes2::get3DSDialogFocusRect();
         const fheroes2::threeDS::DialogFrame
@@ -101,10 +111,47 @@ protected:
         int castleFooterWidth = 0;
         int castleFooterHeight = 0;
         const uint8_t * castleFooter = fheroes2::get3DSCastleFooter( castleFooterWidth, castleFooterHeight );
-        const fheroes2::threeDS::CastleFrame castle{ fheroes2::is3DSCastleView(), fheroes2::is3DSCastleSubView(), fheroes2::is3DSCastleNativeDual(),
-                                                     castleFooter, castleFooterWidth, castleFooterHeight };
+        int castleBannerW = 0;
+        int castleBannerH = 0;
+        int castleBannerX = 0;
+        int castleBannerY = 0;
+        const uint8_t * castleBanner = fheroes2::get3DSCastleTopBanner( castleBannerW, castleBannerH, castleBannerX, castleBannerY );
+        const fheroes2::threeDS::CastleFrame castle{ fheroes2::is3DSCastleView(),
+                                                     fheroes2::is3DSCastleSubView(),
+                                                     fheroes2::is3DSCastleNativeDual(),
+                                                     castleFooter,
+                                                     castleFooterWidth,
+                                                     castleFooterHeight,
+                                                     castleBanner,
+                                                     castleBannerW,
+                                                     castleBannerH,
+                                                     castleBannerX,
+                                                     castleBannerY };
+        const auto vRoi = fheroes2::get3DSVideoROI();
+        const fheroes2::threeDS::VideoFrame video{ fheroes2::is3DSVideoView(), vRoi.x, vRoi.y, vRoi.width, vRoi.height, fheroes2::get3DSVideoSubtitleMask() };
+        int advOvW = 0;
+        int advOvH = 0;
+        const uint8_t * advOvTransform = nullptr;
+        const uint8_t * advOvPixels = fheroes2::get3DSAdventureResourceOverlay( advOvW, advOvH, advOvTransform );
+        const fheroes2::threeDS::AdventureOverlay advOverlay{ advOvPixels, advOvTransform, advOvW, advOvH };
+        fheroes2::threeDS::NativeCursor nativeCursor;
+        if ( fheroes2::get3DSNativeCursor( nativeCursor.onBottom, nativeCursor.x, nativeCursor.y ) && fheroes2::cursor().isVisible() ) {
+            nativeCursor.visible = true;
+            if ( fheroes2::is3DSBattleView() ) {
+                const auto & spr = fheroes2::cursor().sprite();
+                const auto hot = fheroes2::cursor().hotspot();
+                if ( !spr.empty() && !spr.singleLayer() ) {
+                    nativeCursor.spritePixels = spr.image();
+                    nativeCursor.spriteTransform = spr.transform();
+                    nativeCursor.spriteW = spr.width();
+                    nativeCursor.spriteH = spr.height();
+                    nativeCursor.hotX = hot.x;
+                    nativeCursor.hotY = hot.y;
+                }
+            }
+        }
         fheroes2::threeDS::renderFramebuffers( display.image(), display.width(), display.height(), colors, top, bottom, fheroes2::is3DSAdventureLayout(),
-                                               fheroes2::get3DSAdventureSnapshot(), &battle, &dialog, &castle );
+                                               fheroes2::get3DSAdventureSnapshot(), &battle, &dialog, &castle, &video, &advOverlay, &nativeCursor );
         gfxFlushBuffers();
         gfxSwapBuffers();
         if ( _vsync )

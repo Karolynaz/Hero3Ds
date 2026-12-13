@@ -379,13 +379,26 @@ namespace fheroes2
 
     void drawCastleName( const Castle & castle, Image & output, const Point & offset )
     {
-        const fheroes2::Sprite & background = Assets::getImage( ICN::TOWNNAME, 0 );
-        int32_t bannerY = 248;
 #if defined( TARGET_NINTENDO_3DS )
         if ( fheroes2::is3DSCastleView() ) {
-            bannerY = 255 - background.height();
+            fheroes2::Text text( castle.GetName(), fheroes2::FontType::normalWhite() );
+            if ( text.width() > 350 ) {
+                text.set( castle.GetName(), fheroes2::FontType::smallWhite() );
+            }
+            const int32_t bannerW = std::clamp<int32_t>( text.width() + 24, 120, 380 );
+            constexpr int32_t bannerH = 22;
+            fheroes2::Image banner( bannerW, bannerH );
+            banner._disableTransformLayer();
+            banner.fill( fheroes2::GetColorId( 64, 38, 20 ) );
+            fheroes2::DrawRect( banner, { 0, 0, bannerW, bannerH }, fheroes2::GetColorId( 196, 154, 72 ) );
+            fheroes2::DrawRect( banner, { 1, 1, bannerW - 2, bannerH - 2 }, fheroes2::GetColorId( 36, 20, 10 ) );
+            text.draw( ( bannerW - text.width() ) / 2, ( bannerH - text.height() ) / 2 + 1, banner );
+            fheroes2::set3DSCastleTopBanner( banner.image(), banner.width(), banner.height(), ( 400 - bannerW ) / 2, 240 - bannerH );
+            return;
         }
 #endif
+        const fheroes2::Sprite & background = Assets::getImage( ICN::TOWNNAME, 0 );
+        const int32_t bannerY = 248;
         fheroes2::Blit( background, fheroes2::Display::instance(), offset.x + 320 - background.width() / 2, offset.y + bannerY );
 
         const fheroes2::Text text( castle.GetName(), fheroes2::FontType::smallWhite() );

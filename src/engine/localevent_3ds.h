@@ -165,63 +165,75 @@ namespace EventProcessing
                 _dialogRepeat = 0.0;
             }
             else if ( nativeDialog ) {
-                const auto buttons = fheroes2::get3DSDialogButtons();
-                auto focused = fheroes2::get3DSDialogFocus();
-                if ( std::none_of( buttons.begin(), buttons.end(), [focused]( const auto & button ) { return button.first == focused; } ) ) {
-                    focused = buttons.empty() ? nullptr : buttons.front().first;
-                }
-                const int horizontal = static_cast<int>( ( held & KEY_DRIGHT ) != 0 ) - static_cast<int>( ( held & KEY_DLEFT ) != 0 );
-                const int vertical = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
-                const int directionX = horizontal ? horizontal : ( circle.dx > 60 ? 1 : ( circle.dx < -60 ? -1 : 0 ) );
-                const int directionY = vertical ? vertical : ( circle.dy > 60 ? -1 : ( circle.dy < -60 ? 1 : 0 ) );
-                const fheroes2::Point direction( directionX, directionY );
-                _dialogRepeat += std::clamp( elapsed, 0.0, 0.05 );
-                if ( !dialogChanged && direction != fheroes2::Point() && ( direction != _dialogDirection || _dialogRepeat >= 0.18 ) ) {
-                    focused = nextDialogButton( buttons, focused, directionX, directionY );
-                    _dialogRepeat = 0.0;
-                }
-                else if ( dialogChanged || direction == fheroes2::Point() ) {
-                    _dialogRepeat = 0.0;
-                }
-                _dialogDirection = direction;
-                if ( focused != fheroes2::get3DSDialogFocus() ) {
-                    fheroes2::set3DSDialogFocus( focused );
-                }
-                const auto selected = std::find_if( buttons.begin(), buttons.end(), [focused]( const auto & button ) { return button.first == focused; } );
-                if ( selected != buttons.end() && !_touchGate.active() ) {
-                    const auto oldViewport = fheroes2::get3DSDialogViewport();
-                    fheroes2::focus3DSDialogButton( selected->second );
-                    if ( oldViewport != fheroes2::get3DSDialogViewport() ) {
-                        updateDisplay = true;
+                if ( !fheroes2::is3DSDialogCustomNav() ) {
+                    const auto buttons = fheroes2::get3DSDialogButtons();
+                    auto focused = fheroes2::get3DSDialogFocus();
+                    if ( std::none_of( buttons.begin(), buttons.end(), [focused]( const auto & button ) { return button.first == focused; } ) ) {
+                        focused = buttons.empty() ? nullptr : buttons.front().first;
                     }
-                    const fheroes2::Point point( selected->second.x + selected->second.width / 2, selected->second.y + selected->second.height / 2 );
-                    if ( point != events.getMouseCursorPos() ) {
-                        events.onMouseMotionEvent( point );
+                    const int horizontal = static_cast<int>( ( held & KEY_DRIGHT ) != 0 ) - static_cast<int>( ( held & KEY_DLEFT ) != 0 );
+                    const int vertical = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+                    const int directionX = horizontal ? horizontal : ( circle.dx > 60 ? 1 : ( circle.dx < -60 ? -1 : 0 ) );
+                    const int directionY = vertical ? vertical
+                                                    : ( fheroes2::is3DSDialogStickScrollsText() ? 0 : ( circle.dy > 60 ? -1 : ( circle.dy < -60 ? 1 : 0 ) ) );
+                    const fheroes2::Point direction( directionX, directionY );
+                    _dialogRepeat += std::clamp( elapsed, 0.0, 0.05 );
+                    if ( !dialogChanged && direction != fheroes2::Point() && ( direction != _dialogDirection || _dialogRepeat >= 0.18 ) ) {
+                        focused = nextDialogButton( buttons, focused, directionX, directionY );
+                        _dialogRepeat = 0.0;
                     }
-                }
-                else if ( buttons.empty() ) {
-                    // Legacy custom controls without ButtonBase registration
-                    // still retain a pointer inside the bottom viewport.
-                    const auto viewport = fheroes2::get3DSDialogViewport();
-                    const double x = fheroes2::input3DS::cursorAxis( events._emulatedPointerPos.x - viewport.x, circle.dx, elapsed, viewport.width );
-                    const double y = fheroes2::input3DS::cursorAxis( events._emulatedPointerPos.y - viewport.y, -circle.dy, elapsed, viewport.height );
-                    const fheroes2::Point point( viewport.x + static_cast<int32_t>( x ), viewport.y + static_cast<int32_t>( y ) );
-                    if ( point != events.getMouseCursorPos() ) {
-                        events.onMouseMotionEvent( point );
+                    else if ( dialogChanged || direction == fheroes2::Point() ) {
+                        _dialogRepeat = 0.0;
                     }
-                    events._emulatedPointerPos = { viewport.x + x, viewport.y + y };
+                    _dialogDirection = direction;
+                    if ( focused != fheroes2::get3DSDialogFocus() ) {
+                        fheroes2::set3DSDialogFocus( focused );
+                    }
+                    const auto selected = std::find_if( buttons.begin(), buttons.end(), [focused]( const auto & button ) { return button.first == focused; } );
+                    if ( selected != buttons.end() && !_touchGate.active() ) {
+                        const auto oldViewport = fheroes2::get3DSDialogViewport();
+                        fheroes2::focus3DSDialogButton( selected->second );
+                        if ( oldViewport != fheroes2::get3DSDialogViewport() ) {
+                            updateDisplay = true;
+                        }
+                        const fheroes2::Point point( selected->second.x + selected->second.width / 2, selected->second.y + selected->second.height / 2 );
+                        if ( point != events.getMouseCursorPos() ) {
+                            events.onMouseMotionEvent( point );
+                        }
+                    }
+                    else if ( buttons.empty() ) {
+                        // Legacy custom controls without ButtonBase registration
+                        // still retain a pointer inside the bottom viewport.
+                        const auto viewport = fheroes2::get3DSDialogViewport();
+                        const double x = fheroes2::input3DS::cursorAxis( events._emulatedPointerPos.x - viewport.x, circle.dx, elapsed, viewport.width );
+                        const double y = fheroes2::input3DS::cursorAxis( events._emulatedPointerPos.y - viewport.y, -circle.dy, elapsed, viewport.height );
+                        const fheroes2::Point point( viewport.x + static_cast<int32_t>( x ), viewport.y + static_cast<int32_t>( y ) );
+                        if ( point != events.getMouseCursorPos() ) {
+                            events.onMouseMotionEvent( point );
+                        }
+                        events._emulatedPointerPos = { viewport.x + x, viewport.y + y };
+                    }
                 }
             }
             else if ( battleView ) {
+                const float slider = std::clamp( osGet3DSliderState(), 0.0f, 1.0f );
+                const float prevZoom = fheroes2::get3DSBattleZoom();
+                fheroes2::set3DSBattleZoom( slider );
+                if ( std::abs( slider - prevZoom ) > 0.004f ) {
+                    updateDisplay = true;
+                }
                 auto camera = fheroes2::get3DSBattleCamera();
                 if ( !_wasBattleView ) {
-                    const auto logical = events.getMouseCursorPos();
-                    _battlePointerPos = { std::clamp( static_cast<double>( logical.x - camera.x ), 0.0, 399.0 ),
-                                          std::clamp( static_cast<double>( logical.y - camera.y ), 0.0, 239.0 ) };
+                    _battlePointerPos = { 200.0, 120.0 };
                     _battlePanRemainder = {};
+                    updateDisplay = true;
                 }
+                const auto prevPointer = _battlePointerPos;
                 _battlePointerPos.x = fheroes2::input3DS::cursorAxis( _battlePointerPos.x, circle.dx, elapsed, 400 );
                 _battlePointerPos.y = fheroes2::input3DS::cursorAxis( _battlePointerPos.y, -circle.dy, elapsed, 240 );
+                if ( std::abs( _battlePointerPos.x - prevPointer.x ) > 0.25 || std::abs( _battlePointerPos.y - prevPointer.y ) > 0.25 ) {
+                    updateDisplay = true;
+                }
                 const int horizontal = static_cast<int>( ( held & KEY_DRIGHT ) != 0 ) - static_cast<int>( ( held & KEY_DLEFT ) != 0 );
                 const int vertical = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
                 const auto edgeVelocity = []( const double pointer, const int axis, const int extent ) {
@@ -231,8 +243,8 @@ namespace EventProcessing
                     }
                     return 0.0;
                 };
-                const double velocityX = horizontal ? horizontal * 300.0 : ( _touchGate.active() ? 0.0 : edgeVelocity( _battlePointerPos.x, circle.dx, 400 ) );
-                const double velocityY = vertical ? vertical * 300.0 : ( _touchGate.active() ? 0.0 : edgeVelocity( _battlePointerPos.y, -circle.dy, 240 ) );
+                const double velocityX = horizontal ? horizontal * 300.0 : edgeVelocity( _battlePointerPos.x, circle.dx, 400 );
+                const double velocityY = vertical ? vertical * 300.0 : edgeVelocity( _battlePointerPos.y, -circle.dy, 240 );
                 const double panElapsed = std::clamp( elapsed, 0.0, 0.05 );
                 _battlePanRemainder.x = velocityX ? _battlePanRemainder.x + velocityX * panElapsed : 0.0;
                 _battlePanRemainder.y = velocityY ? _battlePanRemainder.y + velocityY * panElapsed : 0.0;
@@ -246,29 +258,60 @@ namespace EventProcessing
                     }
                 }
                 const auto point = fheroes2::map3DSBattlePointer( { static_cast<int32_t>( _battlePointerPos.x ), static_cast<int32_t>( _battlePointerPos.y ) } );
-                if ( !_touchGate.active() && point != events.getMouseCursorPos() )
+                if ( point != events.getMouseCursorPos() )
                     events.onMouseMotionEvent( point );
-                if ( !_touchGate.active() )
-                    events._emulatedPointerPos = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+                events._emulatedPointerPos = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+                fheroes2::set3DSNativeCursor( true, false, static_cast<int>( _battlePointerPos.x ), static_cast<int>( _battlePointerPos.y ) );
             }
             else if ( castleView || castleSubView ) {
                 if ( ( castleView && !_wasCastleView ) || ( castleSubView && !_wasCastleSubView ) ) {
+                    _castleCursorOnBottom = false;
                     _castlePointerPos = { 200.0, 120.0 };
                     const auto point = castleView ? fheroes2::map3DSCastleTopPointer( { 200, 120 } ) : fheroes2::map3DSCastleSubPointer( { 200, 120 } );
                     if ( point != events.getMouseCursorPos() ) {
                         events.onMouseMotionEvent( point );
                     }
                     events._emulatedPointerPos = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+                    fheroes2::set3DSNativeCursor( true, false, 200, 120 );
+                    updateDisplay = true;
                 }
                 else if ( !_touchGate.active() && !( held & KEY_TOUCH ) && ( std::abs( circle.dx ) > 20 || std::abs( circle.dy ) > 20 ) ) {
-                    _castlePointerPos.x = fheroes2::input3DS::cursorAxis( _castlePointerPos.x, circle.dx, elapsed, 400 );
-                    _castlePointerPos.y = fheroes2::input3DS::cursorAxis( _castlePointerPos.y, -circle.dy, elapsed, 240 );
+                    const int maxExtentX = ( castleView && _castleCursorOnBottom ) ? 320 : 400;
+                    _castlePointerPos.x = fheroes2::input3DS::cursorAxis( _castlePointerPos.x, circle.dx, elapsed, maxExtentX );
+                    const int rawAxisY = -circle.dy;
+                    const int magY = std::min( std::abs( rawAxisY ), 156 );
+                    double nextY = _castlePointerPos.y;
+                    if ( magY > 20 ) {
+                        const double velY = ( magY - 20 ) * 300.0 / ( 156 - 20 );
+                        nextY += ( rawAxisY < 0 ? -velY : velY ) * std::clamp( elapsed, 0.0, 0.05 );
+                    }
+                    if ( castleView ) {
+                        if ( !_castleCursorOnBottom && nextY >= 240.0 ) {
+                            _castleCursorOnBottom = true;
+                            _castlePointerPos.x = std::clamp( _castlePointerPos.x - 40.0, 0.0, 319.0 );
+                            _castlePointerPos.y = 2.0;
+                        }
+                        else if ( _castleCursorOnBottom && nextY < 0.0 ) {
+                            _castleCursorOnBottom = false;
+                            _castlePointerPos.x = std::clamp( _castlePointerPos.x + 40.0, 0.0, 399.0 );
+                            _castlePointerPos.y = 237.0;
+                        }
+                        else {
+                            _castlePointerPos.y = std::clamp( nextY, 0.0, 239.0 );
+                        }
+                    }
+                    else {
+                        _castlePointerPos.y = std::clamp( nextY, 0.0, 239.0 );
+                    }
                     const fheroes2::Point vp( static_cast<int32_t>( _castlePointerPos.x ), static_cast<int32_t>( _castlePointerPos.y ) );
-                    const auto point = castleView ? fheroes2::map3DSCastleTopPointer( vp ) : fheroes2::map3DSCastleSubPointer( vp );
+                    const auto point = castleView ? ( _castleCursorOnBottom ? fheroes2::map3DSCastleTouch( vp ) : fheroes2::map3DSCastleTopPointer( vp ) )
+                                                  : fheroes2::map3DSCastleSubPointer( vp );
                     if ( point != events.getMouseCursorPos() ) {
                         events.onMouseMotionEvent( point );
                     }
                     events._emulatedPointerPos = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
+                    fheroes2::set3DSNativeCursor( true, castleView && _castleCursorOnBottom, vp.x, vp.y );
+                    updateDisplay = true;
                 }
             }
             else if ( castleBuildView ) {
@@ -298,12 +341,15 @@ namespace EventProcessing
                     // Only edge-scroll while the Circle Pad is actively pushed into an edge
                     // so releasing the stick never causes runaway camera panning.
                     const int edgeX = ( circle.dx < -20 && x <= 8.0 ) ? -1 : ( ( circle.dx > 20 && x >= width - 9.0 ) ? 1 : 0 );
-                    const int edgeY = ( circle.dy > 20 && y <= 24.0 ) ? -1 : ( ( circle.dy < -20 && y >= height - 9.0 ) ? 1 : 0 );
+                    const int edgeY = ( circle.dy > 20 && y <= 8.0 ) ? -1 : ( ( circle.dy < -20 && y >= height - 9.0 ) ? 1 : 0 );
                     fheroes2::set3DSAdventureEdgeScroll( { edgeX, edgeY } );
                 }
                 else {
                     fheroes2::set3DSAdventureEdgeScroll( {} );
                 }
+            }
+            if ( !battleView && !castleView && !castleSubView ) {
+                fheroes2::set3DSNativeCursor( false, false, 0, 0 );
             }
             if ( dialogFreePointer || nativeDialog || battleView || castleView || castleSubView || castleBuildView ) {
                 _edgeScrollArmed = false;
@@ -314,35 +360,44 @@ namespace EventProcessing
             _wasCastleSubView = castleSubView;
             _wasCastleBuildView = castleBuildView;
             _wasDialogFreePointer = dialogFreePointer;
+            touchPosition rawTouch{};
+            if ( held & KEY_TOUCH ) {
+                hidTouchRead( &rawTouch );
+                _lastTouchRaw = { rawTouch.px, rawTouch.py };
+            }
+            const auto battleBottomTransition
+                = _battleBottomTouchGate.update( battleView && !battleViewChanged, ( held & KEY_TOUCH ) != 0, ( down & KEY_TOUCH ) != 0, ( up & KEY_TOUCH ) != 0 );
+            if ( battleView ) {
+                fheroes2::set3DSBattleBottomTouch( _lastTouchRaw, _battleBottomTouchGate.active(),
+                                                   battleBottomTransition == fheroes2::input3DS::TouchGate::Transition::Press,
+                                                   battleBottomTransition == fheroes2::input3DS::TouchGate::Transition::Release );
+            }
             fheroes2::Point projectedTouch( -1, -1 );
             if ( held & KEY_TOUCH ) {
-                touchPosition touch{};
-                hidTouchRead( &touch );
                 if ( nativeDialog ) {
-                    projectedTouch = fheroes2::map3DSDialogTouch( { touch.px, touch.py } );
-                }
-                else if ( battleView ) {
-                    projectedTouch = fheroes2::map3DSBattleTouch( { touch.px, touch.py } );
+                    projectedTouch = fheroes2::map3DSDialogTouch( { rawTouch.px, rawTouch.py } );
                 }
                 else if ( castleView ) {
-                    projectedTouch = fheroes2::map3DSCastleTouch( { touch.px, touch.py } );
-                }
-                else if ( castleSubView ) {
-                    projectedTouch = { std::clamp<int32_t>( touch.px * 2, 0, 639 ), std::clamp<int32_t>( touch.py * 2, 0, 479 ) };
+                    projectedTouch = fheroes2::map3DSCastleTouch( { rawTouch.px, rawTouch.py } );
                 }
                 else if ( castleBuildView || fheroes2::is3DSAdventureLayout() ) {
-                    projectedTouch = { touch.px, touch.py + 240 };
+                    projectedTouch = { rawTouch.px, rawTouch.py + 240 };
                 }
             }
-            const bool touchEnabled = nativeDialog || fheroes2::is3DSAdventureLayout() || castleBuildView || castleSubView
-                                      || ( ( battleView || castleView ) && ( !( held & KEY_TOUCH ) || projectedTouch.x >= 0 ) );
+            const bool touchEnabled = nativeDialog || fheroes2::is3DSAdventureLayout() || castleBuildView
+                                      || ( castleView && ( !( held & KEY_TOUCH ) || projectedTouch.x >= 0 ) );
             const auto touchTransition
                 = _touchGate.update( touchEnabled && !battleViewChanged && !castleViewChanged && !dialogChanged, held & KEY_TOUCH, down & KEY_TOUCH, up & KEY_TOUCH );
             if ( _touchGate.active() && ( held & KEY_TOUCH ) ) {
                 fheroes2::set3DSLastInputTouch( true );
                 _touch = projectedTouch;
                 events.onMouseMotionEvent( _touch );
-                if ( nativeDialog ) {
+                if ( castleView ) {
+                    _castleCursorOnBottom = true;
+                    _castlePointerPos = { static_cast<double>( rawTouch.px ), static_cast<double>( rawTouch.py ) };
+                    fheroes2::set3DSNativeCursor( false, true, rawTouch.px, rawTouch.py );
+                }
+                if ( nativeDialog && !fheroes2::is3DSDialogCustomNav() ) {
                     const auto buttons = fheroes2::get3DSDialogButtons();
                     const auto touched = std::find_if( buttons.begin(), buttons.end(), [this]( const auto & button ) { return button.second & _touch; } );
                     if ( touched != buttons.end() && touched->first != fheroes2::get3DSDialogFocus() ) {
@@ -475,6 +530,7 @@ namespace EventProcessing
         fheroes2::PointBase2D<double> _battlePointerPos;
         fheroes2::PointBase2D<double> _battlePanRemainder;
         fheroes2::PointBase2D<double> _castlePointerPos{ 200.0, 120.0 };
+        bool _castleCursorOnBottom{ false };
         bool _wasBattleView{ false };
         bool _wasCastleView{ false };
         bool _wasCastleSubView{ false };
@@ -489,6 +545,8 @@ namespace EventProcessing
         fheroes2::Point _dialogDirection;
         double _dialogRepeat{ 0.0 };
         fheroes2::input3DS::TouchGate _touchGate;
+        fheroes2::input3DS::TouchGate _battleBottomTouchGate;
+        fheroes2::Point _lastTouchRaw{ -1, -1 };
         fheroes2::Key _previousKey{ fheroes2::Key::NONE };
     };
 }

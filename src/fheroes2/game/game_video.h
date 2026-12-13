@@ -63,9 +63,15 @@ namespace Video
             fheroes2::Blit( _subtitleImage, 0, 0, output, frameRoi.x + _position.x, frameRoi.y + _position.y, _subtitleImage.width(), _subtitleImage.height() );
         }
 
+        const std::string & text() const
+        {
+            return _rawText;
+        }
+
     private:
         fheroes2::Point _position{ -1, -1 };
         fheroes2::Image _subtitleImage;
+        std::string _rawText;
         const uint32_t _startTimeMS{ 0 };
         uint32_t _endTimeMS{ 0 };
     };

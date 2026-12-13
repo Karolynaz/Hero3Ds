@@ -349,7 +349,7 @@ namespace
         while ( true ) {
             const int selected = fheroes2::show3DSMenu( header, labels, {}, true,
                                                         isEditing ? _( "Select an existing save to replace it, or choose New Save to create a save for the current day." )
-                                                                  : _( "Select a saved game. Use the page buttons to browse your saves. B cancels." ),
+                                                                  : _( "Select a saved game. Scroll smoothly with the Circle Pad or D-pad. B cancels." ),
                                                         initial );
             if ( selected < 0 ) {
                 return {};

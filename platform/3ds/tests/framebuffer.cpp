@@ -99,11 +99,17 @@ int main()
     assert( pixel( bottom, 0, 0 ) == 0xABCDEF && pixel( bottom, 319, 191 ) == 0xABCDEF );
     assert( pixel( bottom, 0, 192 ) == 0x010203 && pixel( bottom, 319, 239 ) == 0x010203 );
 
-    // Castle sub-screen: 640x480 canvas scales across top 400x240 and mirrors onto touchable bottom 320x240.
+    // Castle sub-screen: 640x480 canvas scales across top 400x240 without duplicating onto bottom.
     const CastleFrame castleSub{ false, true, false, nullptr, 0, 0 };
     renderFramebuffers( image.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, nullptr, nullptr, &castleSub );
     assert( pixel( top, 0, 0 ) == 0x112233 && pixel( top, 399, 239 ) == 0xABCDEF );
-    assert( pixel( bottom, 0, 0 ) == 0x112233 && pixel( bottom, 319, 239 ) == 0xABCDEF );
+    assert( pixel( bottom, 0, 0 ) == 0 && pixel( bottom, 319, 239 ) == 0 );
+
+    // Castle main banner stamps crisp 1:1 pixels onto top screen after panorama scaling.
+    std::vector<uint8_t> banner( 10 * 4, 3 );
+    const CastleFrame castleBanner{ true, false, false, footer.data(), 320, 48, banner.data(), 10, 4, 195, 218 };
+    renderFramebuffers( image.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, nullptr, nullptr, &castleBanner );
+    assert( pixel( top, 195, 218 ) == 0x010203 && pixel( top, 204, 221 ) == 0x010203 );
 
     // Castle native dual (Build Pen): 400x240 top 1:1 from y=[0..239] and 320x240 bottom 1:1 from y=[240..479].
     std::vector<uint8_t> dualImage( 640 * 480, 1 );
@@ -120,17 +126,49 @@ int main()
     copyScaledIndexed( image.data(), 640, 480, 0, 0, 640, 256, scaled.data() );
     assert( scaled.front() == 1 && scaled[239 * 400 + 399] == 2 );
 
-    // Battle split: 400x240 native top cropped at camera + scaled battlefield overview above 44px centered footer.
+    // Battle split: top-only battlefield with 3D slider zoom + dedicated 320x240 bottom panel (no duplication).
     std::vector<uint8_t> battleImage( 640 * 480, 1 );
-    for ( int y = 436; y < 480; ++y ) {
-        std::fill( battleImage.begin() + y * 640, battleImage.begin() + y * 640 + 46, 2 );
-        std::fill( battleImage.begin() + y * 640 + 46, battleImage.begin() + y * 640 + 594, 4 );
-        std::fill( battleImage.begin() + y * 640 + 206, battleImage.begin() + y * 640 + 434, 3 );
-        std::fill( battleImage.begin() + y * 640 + 594, battleImage.begin() + y * 640 + 640, 2 );
-    }
-    const BattleFrame battleView{ true, 120, 40, 436, 44, nullptr };
-    renderFramebuffers( battleImage.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, &battleView );
-    assert( pixel( top, 0, 0 ) == 0x112233 && pixel( bottom, 10, 10 ) == 0x112233 );
-    assert( pixel( bottom, 0, 196 ) == 0xABCDEF && pixel( bottom, 46, 196 ) == 0x010203 && pixel( bottom, 273, 196 ) == 0x010203 );
-    assert( pixel( bottom, 274, 196 ) == 0xABCDEF && pixel( bottom, 319, 239 ) == 0xABCDEF );
+    battleImage[40 * 640 + 120] = 3;
+    battleImage[434 * 640 + 638] = 2;
+    battleImage[434 * 640 + 639] = 2;
+    battleImage[435 * 640 + 638] = 2;
+    battleImage[435 * 640 + 639] = 2;
+    std::vector<uint8_t> battleBottom( 320 * 240, 2 );
+    battleBottom[120 * 320 + 160] = 3;
+
+    const BattleFrame battle1x{ true, 120, 40, 436, 44, nullptr, 0.0f, battleBottom.data() };
+    renderFramebuffers( battleImage.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, &battle1x );
+    assert( pixel( top, 0, 0 ) == 0x010203 && pixel( bottom, 0, 0 ) == 0xABCDEF && pixel( bottom, 160, 120 ) == 0x010203 );
+
+    const BattleFrame battleFull{ true, 120, 40, 436, 44, nullptr, 1.0f, nullptr };
+    renderFramebuffers( battleImage.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, &battleFull );
+    assert( pixel( top, 399, 239 ) == 0xABCDEF && pixel( bottom, 0, 0 ) == 0 && pixel( bottom, 10, 10 ) == 0 );
+
+    int vx = 0, vy = 0, vw = 0, vh = 0;
+    computeBattleViewport( 120, 40, 436, 0.5f, vx, vy, vw, vh );
+    assert( vw > 400 && vw < 640 && vh > 240 && vh < 436 );
+
+    // Video mode: top shows cropped video and bottom renders fixed-RGB subtitles (never video duplication).
+    std::vector<uint8_t> videoMask( 320 * 240, 0 );
+    videoMask[200 * 320 + 160] = 1;
+    videoMask[201 * 320 + 160] = 3;
+    const VideoFrame videoFrame{ true, 0, 0, 640, 480, videoMask.data() };
+    renderFramebuffers( image.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, nullptr, nullptr, nullptr, &videoFrame );
+    assert( pixel( top, 39, 0 ) == 0 && pixel( top, 40, 0 ) == 0x112233 && pixel( bottom, 10, 10 ) == 0 );
+    assert( pixel( bottom, 160, 200 ) == 0xFFFFFF && pixel( bottom, 160, 201 ) == 0xFFD966 );
+
+    // Adventure mode: semi-transparent black strip dims pixels behind resource icons and preserves crisp icon pixels.
+    std::vector<uint8_t> overlayPixels( 400 * 18, 3 );
+    std::vector<uint8_t> overlayTr( 400 * 18, 1 );
+    overlayTr[5] = 0;
+    const AdventureOverlay advOverlay{ overlayPixels.data(), overlayTr.data(), 400, 18 };
+    renderFramebuffers( adventureImage.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, true, nullptr, nullptr, nullptr, nullptr, nullptr, &advOverlay );
+    assert( pixel( top, 5, 0 ) == 0x010203 && pixel( top, 10, 10 ) != 0x112233 && pixel( top, 10, 30 ) == 0x112233 );
+
+    // Native 1:1 cursor draws crisply onto top or bottom framebuffer.
+    const uint8_t curPx[4] = { 3, 2, 2, 3 };
+    const uint8_t curTr[4] = { 0, 0, 1, 0 };
+    const NativeCursor nativeCur{ true, false, 20, 30, curPx, curTr, 2, 2, 0, 0 };
+    renderFramebuffers( dualImage.data(), 640, 480, palette, top.data() + 1, bottom.data() + 1, false, nullptr, nullptr, nullptr, &castleDual, nullptr, nullptr, &nativeCur );
+    assert( pixel( top, 20, 30 ) == 0x010203 && pixel( top, 21, 30 ) == 0xABCDEF );
 }

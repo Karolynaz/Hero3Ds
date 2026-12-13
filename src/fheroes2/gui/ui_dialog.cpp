@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -29,6 +30,9 @@
 #include <ostream>
 #include <string>
 #include <utility>
+#if defined( TARGET_NINTENDO_3DS )
+#include <3ds.h>
+#endif
 
 #include "army_troop.h"
 #include "cursor.h"
@@ -46,6 +50,7 @@
 #include "resource.h"
 #include "screen.h"
 #include "spell_info.h"
+#include "timing.h"
 #include "tools.h"
 #include "translations.h"
 #include "ui_3ds.h"
@@ -80,6 +85,7 @@ namespace
             }
         }
         const Scope3DSNativeDialog scope( illustration != nullptr );
+        set3DSDialogStickScrollsText( true );
         const CursorRestorer cursor( true, ::Cursor::POINTER );
         auto & display = Display::instance();
         if ( illustration ) {
@@ -88,48 +94,50 @@ namespace
         }
         Text heading( header.text(), FontType::normalYellow() );
         Text message( body.text(), FontType::normalWhite() );
-        constexpr int width = 280;
-        int height = ( heading.empty() ? 0 : heading.height( width ) + 8 ) + ( message.empty() ? 0 : message.height( width ) + 8 );
+        const Rect viewport{ 18, 256, 276, 178 };
+        const int32_t width = viewport.width;
+        int32_t height = ( heading.empty() ? 0 : heading.height( width ) + 8 ) + ( message.empty() ? 0 : message.height( width ) + 8 );
         std::vector<Point> positions;
-        int x = 0, rowHeight = 0;
-        int contentWidth = width;
+        int32_t x = 0;
+        int32_t rowHeight = 0;
         for ( const auto * element : elements ) {
             if ( element == illustration ) {
                 positions.emplace_back( -1, -1 );
                 continue;
             }
             const auto size = element->area();
-            if ( x && x + size.width > width ) {
+            if ( x > 0 && x + size.width > width ) {
                 height += rowHeight + 6;
                 rowHeight = 0;
                 x = 0;
             }
             positions.emplace_back( x, height );
-            contentWidth = std::max<int32_t>( contentWidth, x + size.width );
             x += size.width + 8;
             rowHeight = std::max<int32_t>( rowHeight, size.height );
         }
         height += rowHeight;
-        Image content( contentWidth, std::max<int32_t>( height, 1 ) );
+        Image content( width, std::max<int32_t>( height, 1 ) );
         content._disableTransformLayer();
         content.fill( GetColorId( 62, 38, 24 ) );
         draw3DSPanel( { 0, 240, 320, 240 } );
-        for ( int row = 0; row < content.height(); row += 148 )
-            Copy( display, 20, 260, content, 0, row, width, std::min<int32_t>( 148, content.height() - row ) );
-        int y = 0;
+        for ( int32_t row = 0; row < content.height(); row += viewport.height ) {
+            Copy( display, viewport.x, viewport.y, content, 0, row, width, std::min<int32_t>( viewport.height, content.height() - row ) );
+        }
+        int32_t y = 0;
         if ( !heading.empty() ) {
             heading.draw( 0, y, width, content );
             y += heading.height( width ) + 8;
         }
-        if ( !message.empty() )
+        if ( !message.empty() ) {
             message.draw( 0, y, width, content );
-        for ( size_t i = 0; i < elements.size(); ++i )
-            if ( positions[i].x >= 0 )
+        }
+        for ( size_t i = 0; i < elements.size(); ++i ) {
+            if ( positions[i].x >= 0 ) {
                 elements[i]->draw( content, positions[i] );
-        constexpr int pageHeight = 148;
-        const int columns = std::max<int32_t>( 1, ( contentWidth + width - 1 ) / width );
-        const int pages = columns * std::max<int32_t>( 1, ( height + pageHeight - 1 ) / pageHeight );
-        int page = 0;
+            }
+        }
+        const int32_t maxScroll = std::max<int32_t>( 0, content.height() - viewport.height );
+        double scrollY = 0.0;
         std::vector<int> values;
         std::vector<std::string> labels;
         for ( const auto & pair : std::vector<std::pair<int, std::string>>{ { Dialog::YES, _( "Yes" ) },
@@ -148,83 +156,109 @@ namespace
         const bool closable = types == 0 || ( types & ( Dialog::NO | Dialog::CANCEL ) );
         set3DSDialogCancelable( closable );
         std::vector<std::unique_ptr<ButtonSprite>> buttons;
-        const int buttonWidth = std::min<int32_t>( 144, ( 296 - static_cast<int>( values.size() - 1 ) * 6 ) / static_cast<int>( values.size() ) );
-        const int groupWidth = static_cast<int>( values.size() ) * buttonWidth + static_cast<int>( values.size() - 1 ) * 6;
-        const int groupX = ( 320 - groupWidth ) / 2;
-        for ( size_t i = 0; i < values.size(); ++i )
+        const int32_t buttonWidth = std::min<int32_t>( 144, ( 284 - static_cast<int32_t>( values.size() - 1 ) * 8 ) / static_cast<int32_t>( values.size() ) );
+        const int32_t groupWidth = static_cast<int32_t>( values.size() ) * buttonWidth + static_cast<int32_t>( values.size() - 1 ) * 8;
+        const int32_t groupX = ( 320 - groupWidth ) / 2;
+        for ( size_t i = 0; i < values.size(); ++i ) {
             buttons.push_back(
-                std::make_unique<ButtonSprite>( make3DSButton( labels[i], { groupX + static_cast<int>( i ) * ( buttonWidth + 6 ), 442, buttonWidth, 28 } ) ) );
-        auto previous = make3DSButton( "<", { 12, 412, 48, 24 } );
-        auto next = make3DSButton( ">", { 260, 412, 48, 24 } );
-        const auto redraw = [&]() {
-            draw3DSPanel( { 0, 240, 320, 240 } );
-            const int pageX = ( page % columns ) * width;
-            const int pageY = ( page / columns ) * pageHeight;
-            const int amount = std::min<int32_t>( pageHeight, content.height() - pageY );
-            if ( amount > 0 )
-                Copy( content, pageX, pageY, display, 20, 260, std::min<int32_t>( width, content.width() - pageX ), amount );
-            if ( pages > 1 ) {
-                if ( page == 0 )
-                    previous.disable();
-                else
-                    previous.enable();
-                if ( page + 1 == pages )
-                    next.disable();
-                else
-                    next.enable();
-                previous.draw();
-                next.draw();
-                Text count( std::to_string( page + 1 ) + "/" + std::to_string( pages ), FontType::normalWhite() );
-                count.draw( 100, 416, 120, display );
+                std::make_unique<ButtonSprite>( make3DSButton( labels[i], { groupX + static_cast<int32_t>( i ) * ( buttonWidth + 8 ), 440, buttonWidth, 28 } ) ) );
+        }
+        ImageRestorer vpRestorer( display, viewport.x, viewport.y, 288, viewport.height );
+        const auto redrawContent = [&]() {
+            vpRestorer.restore();
+            const int32_t scrollPx = std::clamp<int32_t>( static_cast<int32_t>( std::lround( scrollY ) ), 0, maxScroll );
+            const int32_t amount = std::min<int32_t>( viewport.height, content.height() - scrollPx );
+            if ( amount > 0 ) {
+                Copy( content, 0, scrollPx, display, viewport.x, viewport.y, width, amount );
             }
-            for ( auto & button : buttons )
-                button->draw();
-            display.render();
+            if ( maxScroll > 0 ) {
+                draw3DSScrollbar( display, { 298, viewport.y, 6, viewport.height }, scrollPx, maxScroll, viewport.height, content.height() );
+            }
         };
-        redraw();
+        redrawContent();
+        for ( auto & button : buttons ) {
+            button->draw();
+        }
+        display.render();
         std::vector<const ButtonBase *> focusButtons;
-        focusButtons.reserve( buttons.size() + 2 );
+        focusButtons.reserve( buttons.size() );
         for ( const auto & button : buttons ) {
             focusButtons.push_back( button.get() );
         }
-        if ( pages > 1 ) {
-            focusButtons.push_back( &previous );
-            focusButtons.push_back( &next );
-        }
         const void * lastFocus = get3DSDialogFocus();
+        Time frameTimer;
+        int32_t lastDrawnScroll = 0;
+        bool dragActive = false;
+        int32_t dragLastY = 0;
         auto & events = LocalEvent::Get();
         while ( events.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            if ( maxScroll > 0 ) {
+                const uint32_t held = hidKeysHeld();
+                circlePosition circle{};
+                hidCircleRead( &circle );
+                int axis = 0;
+                if ( std::abs( circle.dy ) > 20 ) {
+                    axis = -circle.dy;
+                }
+                else if ( held & ( KEY_DUP | KEY_L ) ) {
+                    axis = -156;
+                }
+                else if ( held & ( KEY_DDOWN | KEY_R ) ) {
+                    axis = 156;
+                }
+                if ( axis != 0 ) {
+                    const int mag = std::min( std::abs( axis ), 156 );
+                    const double speed = ( mag - 20 ) * 190.0 / 136.0;
+                    scrollY = std::clamp<double>( scrollY + ( axis < 0 ? -speed : speed ) * dt, 0.0, static_cast<double>( maxScroll ) );
+                }
+                const Point mp = events.getMouseCursorPos();
+                if ( events.isMouseLeftButtonPressedInArea( viewport ) ) {
+                    dragActive = true;
+                    dragLastY = mp.y;
+                }
+                else if ( dragActive ) {
+                    if ( events.isMouseLeftButtonPressed() ) {
+                        const int32_t dy = mp.y - dragLastY;
+                        if ( dy != 0 ) {
+                            scrollY = std::clamp<double>( scrollY - dy, 0.0, static_cast<double>( maxScroll ) );
+                            dragLastY = mp.y;
+                        }
+                    }
+                    else {
+                        dragActive = false;
+                    }
+                }
+            }
+
             sync3DSDialogFocus( lastFocus, focusButtons.data(), focusButtons.size() );
-            if ( closable && events.isKeyPressed( Key::KEY_ESCAPE ) )
+            if ( closable && events.isKeyPressed( Key::KEY_ESCAPE ) ) {
                 return types & Dialog::CANCEL ? Dialog::CANCEL : types & Dialog::NO ? Dialog::NO : Dialog::ZERO;
+            }
             for ( size_t i = 0; i < buttons.size(); ++i ) {
                 buttons[i]->drawOnState( events.isMouseLeftButtonPressedAndHeldInArea( buttons[i]->area() ) );
-                if ( events.MouseClickLeft( buttons[i]->area() ) )
+                if ( events.MouseClickLeft( buttons[i]->area() ) ) {
                     return values[i];
-            }
-            if ( pages > 1 ) {
-                if ( page > 0 && events.MouseClickLeft( previous.area() ) ) {
-                    --page;
-                    redraw();
-                }
-                else if ( page + 1 < pages && events.MouseClickLeft( next.area() ) ) {
-                    ++page;
-                    redraw();
                 }
             }
             bool changed = false;
+            const int32_t scrollPx = std::clamp<int32_t>( static_cast<int32_t>( std::lround( scrollY ) ), 0, maxScroll );
             for ( size_t i = 0; i < elements.size(); ++i ) {
-                if ( positions[i].x < 0 )
+                if ( positions[i].x < 0 ) {
                     continue;
-                const int pageX = ( page % columns ) * width;
-                const int pageY = ( page / columns ) * pageHeight;
-                if ( positions[i].y >= pageY && positions[i].y + elements[i]->area().height <= pageY + pageHeight && positions[i].x >= pageX
-                     && positions[i].x + elements[i]->area().width <= pageX + width )
-                    elements[i]->processEvents( { 12 + positions[i].x - pageX, 246 + positions[i].y - pageY } );
+                }
+                if ( positions[i].y + elements[i]->area().height > scrollPx && positions[i].y < scrollPx + viewport.height ) {
+                    elements[i]->processEvents( { viewport.x + positions[i].x, viewport.y + positions[i].y - scrollPx } );
+                }
                 changed |= elements[i]->update( content, positions[i] );
             }
-            if ( changed )
-                redraw();
+            if ( changed || scrollPx != lastDrawnScroll ) {
+                lastDrawnScroll = scrollPx;
+                redrawContent();
+                display.render();
+            }
         }
         return Dialog::ZERO;
     }

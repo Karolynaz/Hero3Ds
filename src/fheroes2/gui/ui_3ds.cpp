@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 #if defined( TARGET_NINTENDO_3DS )
@@ -39,6 +40,7 @@
 #include "pal.h"
 #include "screen.h"
 #include "settings.h"
+#include "timing.h"
 #include "translations.h"
 #include "ui_3ds_assets.h"
 #include "ui_dialog.h"
@@ -167,31 +169,132 @@ namespace
 
 namespace fheroes2
 {
-    void draw3DSPanel( const Rect & area, const std::string & title )
+    void draw3DSPanelTo( Image & dst, const Rect & area, const std::string & title )
     {
         const auto & asset = area.width > 320 ? threeDSUIAssets::panel_top : threeDSUIAssets::panel_bottom;
         const auto panel = artwork( asset, area.width, area.height, 24 );
-        Copy( panel, 0, 0, Display::instance(), area.x, area.y, area.width, area.height );
+        Copy( panel, 0, 0, dst, area.x, area.y, area.width, area.height );
         if ( !title.empty() ) {
             Text text( title, FontType::normalYellow() );
-            text.draw( area.x + 20, area.y + 20, area.width - 40, Display::instance() );
+            text.fitToOneRow( std::max<int32_t>( 16, area.width - 36 ) );
+            text.draw( area.x + 18, area.y + 15, area.width - 36, dst );
         }
+    }
+
+    void draw3DSPanel( const Rect & area, const std::string & title )
+    {
+        draw3DSPanelTo( Display::instance(), area, title );
+    }
+
+    void draw3DSScrollbar( Image & dst, const Rect & track, const int32_t scrollPos, const int32_t maxScroll, const int32_t viewSize, const int32_t contentSize )
+    {
+        if ( maxScroll <= 0 || track.width < 3 || track.height < 12 || contentSize <= 0 ) {
+            return;
+        }
+
+        Fill( dst, track.x, track.y, track.width, track.height, GetColorId( 36, 20, 10 ) );
+        DrawRect( dst, track, GetColorId( 118, 82, 42 ) );
+
+        const int32_t innerH = track.height - 2;
+        const int32_t thumbH = std::clamp<int32_t>( innerH * viewSize / contentSize, 14, innerH );
+        const int32_t travel = std::max<int32_t>( 0, innerH - thumbH );
+        const int32_t clampedScroll = std::clamp<int32_t>( scrollPos, 0, maxScroll );
+        const int32_t thumbY = track.y + 1 + ( travel * clampedScroll ) / maxScroll;
+
+        Fill( dst, track.x + 1, thumbY, track.width - 2, thumbH, GetColorId( 224, 184, 96 ) );
+        DrawLine( dst, { track.x + 1, thumbY }, { track.x + track.width - 2, thumbY }, GetColorId( 252, 236, 176 ) );
+    }
+
+    void draw3DSButtonText( const std::string & label, Image & dst, const int32_t padX, const int32_t offsetY, const uint8_t inkColor, const uint8_t embossColor,
+                            const bool emboss )
+    {
+        if ( label.empty() || dst.empty() || dst.width() <= padX * 2 || dst.height() <= 4 ) {
+            return;
+        }
+
+        const int32_t textW = std::max<int32_t>( 1, dst.width() - padX * 2 );
+        const int32_t maxH = std::max<int32_t>( 1, dst.height() - 4 );
+        Text text( label, FontType::normalWhite() );
+        if ( text.height( textW ) > maxH ) {
+            text.set( label, FontType::smallWhite() );
+        }
+        if ( text.height( textW ) > maxH ) {
+            text.fitToArea( textW, maxH );
+        }
+
+        const int32_t textH = std::max<int32_t>( 1, text.height( textW ) );
+        Image mask( textW, textH );
+        mask.reset();
+        text.draw( 0, 0, textW, mask );
+
+        const int32_t baseX = padX;
+        const int32_t baseY = std::max<int32_t>( 1, ( dst.height() - textH ) / 2 + offsetY );
+        const uint8_t * maskTr = mask.transform();
+        uint8_t * dstPixels = dst.image();
+        const int32_t dstW = dst.width();
+        const int32_t dstH = dst.height();
+
+        if ( emboss ) {
+            for ( int32_t y = 0; y < textH; ++y ) {
+                const int32_t dy = baseY + y + 1;
+                if ( dy < 0 || dy >= dstH ) {
+                    continue;
+                }
+                for ( int32_t x = 0; x < textW; ++x ) {
+                    if ( maskTr[static_cast<size_t>( y ) * textW + x] == 0 ) {
+                        const int32_t dx = baseX + x + 1;
+                        if ( dx >= 0 && dx < dstW ) {
+                            dstPixels[static_cast<size_t>( dy ) * dstW + dx] = embossColor;
+                        }
+                    }
+                }
+            }
+        }
+
+        for ( int32_t y = 0; y < textH; ++y ) {
+            const int32_t dy = baseY + y;
+            if ( dy < 0 || dy >= dstH ) {
+                continue;
+            }
+            for ( int32_t x = 0; x < textW; ++x ) {
+                if ( maskTr[static_cast<size_t>( y ) * textW + x] == 0 ) {
+                    const int32_t dx = baseX + x;
+                    if ( dx >= 0 && dx < dstW ) {
+                        dstPixels[static_cast<size_t>( dy ) * dstW + dx] = inkColor;
+                    }
+                }
+            }
+        }
+    }
+
+    void make3DSButtonSprites( const std::string & label, const int32_t width, const int32_t height, Sprite & outDefault, Sprite & outFocused, Sprite & outPressed,
+                               Sprite & outDisabled )
+    {
+        outDefault = artwork( threeDSUIAssets::button_default, width, height, 8 );
+        outFocused = artwork( threeDSUIAssets::button_focused, width, height, 8 );
+        outPressed = artwork( threeDSUIAssets::button_pressed, width, height, 8 );
+        outDisabled = artwork( threeDSUIAssets::button_disabled, width, height, 8 );
+
+        const uint8_t inkColor = GetColorId( 42, 22, 10 );
+        const uint8_t focusInk = GetColorId( 32, 16, 6 );
+        const uint8_t embossColor = GetColorId( 248, 238, 220 );
+        const uint8_t disabledInk = GetColorId( 82, 76, 70 );
+
+        const int32_t pad = ( width < 90 ) ? 4 : 8;
+        const int32_t focusPad = ( width < 90 ) ? 5 : 10;
+        draw3DSButtonText( label, outDefault, pad, 0, inkColor, embossColor, true );
+        draw3DSButtonText( label, outFocused, focusPad, 0, focusInk, embossColor, true );
+        draw3DSButtonText( label, outPressed, pad, 1, inkColor, embossColor, false );
+        draw3DSButtonText( label, outDisabled, pad, 0, disabledInk, embossColor, false );
     }
 
     ButtonSprite make3DSButton( const std::string & label, const Rect & area )
     {
-        auto released = artwork( threeDSUIAssets::button_default, area.width, area.height, 10 );
-        auto focused = artwork( threeDSUIAssets::button_focused, area.width, area.height, 10 );
-        auto pressed = artwork( threeDSUIAssets::button_pressed, area.width, area.height, 10 );
-        auto disabled = artwork( threeDSUIAssets::button_disabled, area.width, area.height, 10 );
-        const Text releasedText( label, FontType::normalWhite() );
-        const Text focusedText( label, FontType::normalYellow() );
-        const Text disabledText( label, FontType( FontSize::NORMAL, FontColor::GRAY ) );
-        const int y = std::max<int32_t>( 2, ( area.height - releasedText.height( area.width - 12 ) ) / 2 );
-        releasedText.draw( 6, y, area.width - 12, released );
-        focusedText.draw( 6, y, area.width - 12, focused );
-        releasedText.draw( 7, y + 1, area.width - 12, pressed );
-        disabledText.draw( 6, y, area.width - 12, disabled );
+        Sprite released;
+        Sprite focused;
+        Sprite pressed;
+        Sprite disabled;
+        make3DSButtonSprites( label, area.width, area.height, released, focused, pressed, disabled );
         ButtonSprite button( area.x, area.y, std::move( released ), std::move( pressed ), std::move( disabled ) );
         button.setFocusedSprite( std::move( focused ) );
         return button;
@@ -295,156 +398,367 @@ namespace fheroes2
     int show3DSMenu( const std::string & title, const std::vector<std::string> & labels, const std::vector<bool> & enabled, const bool cancel,
                      const std::string & information, const int initialSelection )
     {
-        if ( labels.size() > 6 ) {
-            size_t first = static_cast<size_t>( std::max( 0, initialSelection ) ) / 4 * 4;
-            if ( first >= labels.size() ) {
-                first = 0;
-            }
-            while ( true ) {
-                const size_t count = std::min<size_t>( 4, labels.size() - first );
-                std::vector<std::string> pageLabels( labels.begin() + first, labels.begin() + first + count );
-                std::vector<bool> pageEnabled;
-                for ( size_t i = first; i < first + count; ++i ) {
-                    pageEnabled.push_back( i >= enabled.size() || enabled[i] );
-                }
-                pageLabels.emplace_back( _( "Previous page" ) );
-                pageLabels.emplace_back( _( "Next page" ) );
-                pageEnabled.push_back( first > 0 );
-                pageEnabled.push_back( first + count < labels.size() );
-                const int requested = initialSelection - static_cast<int>( first );
-                const int selected
-                    = show3DSMenu( title, pageLabels, pageEnabled, cancel, information, requested >= 0 && static_cast<size_t>( requested ) < count ? requested : 0 );
-                if ( selected < 0 ) {
-                    return -1;
-                }
-                if ( static_cast<size_t>( selected ) < count ) {
-                    return static_cast<int>( first ) + selected;
-                }
-                if ( static_cast<size_t>( selected ) == count && first > 0 ) {
-                    first -= 4;
-                }
-                else if ( first + count < labels.size() ) {
-                    first += count;
-                }
-            }
-        }
         const Scope3DSNativeDialog scope( !information.empty() );
+        set3DSDialogDimBackground( false );
+        set3DSDialogCancelable( cancel );
+        set3DSDialogCustomNav( true );
+
+        auto & display = Display::instance();
         const Text infoText( information, FontType::normalWhite() );
-        const Rect infoRoi{ 30, 60, 340, 140 };
-        const int maximumScroll = information.empty() ? 0 : std::max<int32_t>( 0, infoText.height( infoRoi.width ) - infoRoi.height );
-        int informationScroll = 0;
+        const Rect infoRoi{ 28, 54, 336, 152 };
+        const int32_t infoTotalH = information.empty() ? 0 : infoText.height( infoRoi.width );
+        const int32_t maximumInfoScroll = information.empty() ? 0 : std::max<int32_t>( 0, infoTotalH - infoRoi.height );
+        double infoScroll = 0.0;
         if ( !information.empty() ) {
             draw3DSPanel( { 10, 10, 380, 220 }, title );
         }
-        ImageRestorer infoBackground( Display::instance(), infoRoi.x, infoRoi.y, infoRoi.width, infoRoi.height );
+        ImageRestorer infoBackground( display, 26, 52, 352, 156 );
         const auto drawInformation = [&]() {
             if ( information.empty() ) {
                 return;
             }
             infoBackground.restore();
-            infoText.drawInRoi( infoRoi.x, infoRoi.y - informationScroll, infoRoi.width, Display::instance(), infoRoi );
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( infoScroll ) );
+            infoText.drawInRoi( infoRoi.x, infoRoi.y - scrollPx, infoRoi.width, display, infoRoi );
+            if ( maximumInfoScroll > 0 ) {
+                draw3DSScrollbar( display, { 370, infoRoi.y, 6, infoRoi.height }, scrollPx, maximumInfoScroll, infoRoi.height, infoTotalH );
+            }
         };
         drawInformation();
-        set3DSDialogDimBackground( false );
-        set3DSDialogCancelable( cancel );
+
         draw3DSPanel( { 0, 240, 320, 240 }, title );
-        const int columns = labels.size() > 4 ? 2 : 1;
-        const int rows = ( static_cast<int>( labels.size() ) + columns - 1 ) / columns;
-        const int height = std::min<int32_t>( 42, 176 / std::max<int32_t>( rows, 1 ) - 6 );
-        std::vector<std::unique_ptr<ButtonSprite>> buttons;
-        std::vector<const ButtonBase *> focusButtons;
-        buttons.reserve( labels.size() );
-        focusButtons.reserve( labels.size() );
+
+        const bool scrollable = labels.size() > 5;
+        const int32_t listX = 18;
+        const int32_t listY = 276;
+        const int32_t listW = scrollable ? 274 : 284;
+        const int32_t listH = 186;
+        const int32_t btnH = labels.size() <= 4 ? 38 : 32;
+        const int32_t gap = labels.size() <= 4 ? 6 : 5;
+        const int32_t pitch = btnH + gap;
+        const int32_t totalContentH = labels.empty() ? 0 : static_cast<int32_t>( labels.size() ) * btnH + static_cast<int32_t>( labels.size() - 1 ) * gap;
+        const int32_t topPad = scrollable ? 0 : std::max<int32_t>( 0, ( listH - totalContentH ) / 2 );
+        const int32_t maxScroll = std::max<int32_t>( 0, totalContentH - listH );
+
+        struct MenuItem
+        {
+            std::string label;
+            bool isEnabled{ true };
+            bool built{ false };
+            Sprite def;
+            Sprite foc;
+            Sprite prs;
+            Sprite dis;
+        };
+        std::vector<MenuItem> items( labels.size() );
         for ( size_t i = 0; i < labels.size(); ++i ) {
-            const int row = static_cast<int>( i ) / columns;
-            const int col = static_cast<int>( i ) % columns;
-            const Rect area( columns == 1 ? 24 : 8 + col * 156, 279 + row * ( height + 6 ), columns == 1 ? 272 : 148, height );
-            buttons.emplace_back( std::make_unique<ButtonSprite>( make3DSButton( labels[i], area ) ) );
-            if ( i < enabled.size() && !enabled[i] )
-                buttons.back()->disable();
-            buttons.back()->draw();
-            focusButtons.push_back( buttons.back().get() );
+            items[i].label = labels[i];
+            items[i].isEnabled = ( i >= enabled.size() ) || enabled[i];
         }
-        if ( initialSelection >= 0 && static_cast<size_t>( initialSelection ) < buttons.size() && buttons[initialSelection]->isEnabled() ) {
-            const void * previousFocus = get3DSDialogFocus();
-            set3DSDialogFocus( buttons[initialSelection].get() );
-            for ( auto & button : buttons ) {
-                if ( button.get() == previousFocus || button.get() == buttons[initialSelection].get() ) {
-                    button->draw();
+        const auto ensureSprites = [&]( const size_t idx ) {
+            auto & item = items[idx];
+            if ( !item.built ) {
+                make3DSButtonSprites( item.label, listW, btnH, item.def, item.foc, item.prs, item.dis );
+                item.built = true;
+            }
+        };
+
+        int selectedIndex = -1;
+        if ( !items.empty() ) {
+            const int start = std::clamp<int>( initialSelection, 0, static_cast<int>( items.size() ) - 1 );
+            if ( items[start].isEnabled ) {
+                selectedIndex = start;
+            }
+            else {
+                for ( size_t i = 0; i < items.size(); ++i ) {
+                    if ( items[i].isEnabled ) {
+                        selectedIndex = static_cast<int>( i );
+                        break;
+                    }
                 }
             }
         }
-        if ( maximumScroll > 0 ) {
-            Text( _( "L/R: scroll information" ), FontType::smallWhite() ).draw( 24, 456, 272, Display::instance() );
-        }
-        Display::instance().render();
-        const void * lastFocus = get3DSDialogFocus();
+
+        double targetScroll = 0.0;
+        const auto ensureSelectedVisible = [&]( const int idx ) {
+            if ( idx < 0 || maxScroll <= 0 ) {
+                return;
+            }
+            const int32_t itemTop = topPad + idx * pitch;
+            const int32_t itemBottom = itemTop + btnH;
+            const int32_t pad = 10;
+            if ( itemTop - pad < targetScroll ) {
+                targetScroll = std::max<double>( 0.0, static_cast<double>( itemTop - pad ) );
+            }
+            else if ( itemBottom + pad > targetScroll + listH ) {
+                targetScroll = std::min<double>( static_cast<double>( maxScroll ), static_cast<double>( itemBottom + pad - listH ) );
+            }
+        };
+        ensureSelectedVisible( selectedIndex );
+        double currentScroll = targetScroll;
+
+        ImageRestorer listBackground( display, listX, listY, 286, listH );
+        Image listBuffer( listW, listH );
+        listBuffer._disableTransformLayer();
+
+        int pressedIndex = -1;
+        const auto redrawList = [&]() {
+            listBackground.restore();
+            if ( items.empty() ) {
+                return;
+            }
+            Copy( display, listX, listY, listBuffer, 0, 0, listW, listH );
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( currentScroll ) );
+            for ( size_t i = 0; i < items.size(); ++i ) {
+                const int32_t iy = topPad + static_cast<int32_t>( i ) * pitch - scrollPx;
+                if ( iy + btnH <= 0 || iy >= listH ) {
+                    continue;
+                }
+                ensureSprites( i );
+                const Sprite & spr = !items[i].isEnabled                         ? items[i].dis
+                                     : ( static_cast<int>( i ) == pressedIndex )  ? items[i].prs
+                                     : ( static_cast<int>( i ) == selectedIndex ) ? items[i].foc
+                                                                                  : items[i].def;
+                const int32_t srcY = iy < 0 ? -iy : 0;
+                const int32_t dstY = std::max<int32_t>( 0, iy );
+                const int32_t drawH = std::min<int32_t>( btnH - srcY, listH - dstY );
+                if ( drawH > 0 ) {
+                    Copy( spr, 0, srcY, listBuffer, 0, dstY, listW, drawH );
+                }
+            }
+            Copy( listBuffer, 0, 0, display, listX, listY, listW, listH );
+            if ( maxScroll > 0 ) {
+                draw3DSScrollbar( display, { 296, listY, 6, listH }, scrollPx, maxScroll, listH, totalContentH );
+            }
+        };
+        redrawList();
+        display.render();
+
+        const auto findNextEnabled = [&]( const int from, const int step ) -> int {
+            if ( items.empty() || from < 0 ) {
+                return from;
+            }
+            const int count = static_cast<int>( items.size() );
+            int idx = from;
+            for ( int k = 0; k < count; ++k ) {
+                idx = ( idx + step + count ) % count;
+                if ( items[idx].isEnabled ) {
+                    return idx;
+                }
+            }
+            return from;
+        };
+
+        const auto hitTestItem = [&]( const Point & p ) -> int {
+            if ( p.x < listX || p.x >= listX + listW || p.y < listY || p.y >= listY + listH ) {
+                return -1;
+            }
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( currentScroll ) );
+            const int32_t localY = p.y - listY + scrollPx - topPad;
+            if ( localY < 0 ) {
+                return -1;
+            }
+            const int idx = localY / pitch;
+            if ( idx < 0 || static_cast<size_t>( idx ) >= items.size() ) {
+                return -1;
+            }
+            if ( localY - idx * pitch >= btnH ) {
+                return -1;
+            }
+            return idx;
+        };
+
+        Time frameTimer;
+        int prevDir = 0;
+        double dirRepeat = 0.0;
+        bool touchTracking = false;
+        bool touchMoved = false;
+        int32_t touchStartY = 0;
+        int32_t touchLastY = 0;
+        int lastDrawnScroll = static_cast<int>( std::lround( currentScroll ) );
+        int lastDrawnInfoScroll = static_cast<int>( std::lround( infoScroll ) );
+
         auto & events = LocalEvent::Get();
         while ( events.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+            bool listDirty = false;
+            bool infoDirty = false;
+
 #if defined( TARGET_NINTENDO_3DS )
-            if ( maximumScroll > 0 ) {
-                const auto down = hidKeysDown();
-                const int previousScroll = informationScroll;
-                if ( down & KEY_L ) {
-                    informationScroll = std::max( 0, informationScroll - 17 );
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition circle{};
+            hidCircleRead( &circle );
+
+            if ( cancel && ( down & ( KEY_B | KEY_SELECT ) ) ) {
+                return -1;
+            }
+            if ( ( down & ( KEY_A | KEY_START ) ) && selectedIndex >= 0 && items[selectedIndex].isEnabled ) {
+                return selectedIndex;
+            }
+
+            if ( labels.size() <= 1 && maximumInfoScroll > 0 ) {
+                int axis = 0;
+                if ( std::abs( circle.dy ) > 20 ) {
+                    axis = -circle.dy;
                 }
-                if ( down & KEY_R ) {
-                    informationScroll = std::min( maximumScroll, informationScroll + 17 );
+                else if ( held & KEY_DUP ) {
+                    axis = -156;
                 }
-                if ( informationScroll != previousScroll ) {
-                    drawInformation();
-                    Display::instance().render();
+                else if ( held & KEY_DDOWN ) {
+                    axis = 156;
+                }
+                else if ( held & KEY_L ) {
+                    axis = -156;
+                }
+                else if ( held & KEY_R ) {
+                    axis = 156;
+                }
+                if ( axis != 0 ) {
+                    const int mag = std::min( std::abs( axis ), 156 );
+                    const double speed = ( mag - 20 ) * 190.0 / 136.0;
+                    infoScroll = std::clamp<double>( infoScroll + ( axis < 0 ? -speed : speed ) * dt, 0.0, static_cast<double>( maximumInfoScroll ) );
                 }
             }
-            sync3DSDialogFocus( lastFocus, focusButtons.data(), focusButtons.size() );
+            else {
+                if ( maximumInfoScroll > 0 ) {
+                    const int lr = static_cast<int>( ( held & KEY_R ) != 0 ) - static_cast<int>( ( held & KEY_L ) != 0 );
+                    if ( lr != 0 ) {
+                        infoScroll = std::clamp<double>( infoScroll + lr * 180.0 * dt, 0.0, static_cast<double>( maximumInfoScroll ) );
+                    }
+                }
+
+                const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+                const int stickDir = ( circle.dy > 60 ) ? -1 : ( ( circle.dy < -60 ) ? 1 : 0 );
+                const int dir = dpadDir ? dpadDir : stickDir;
+                if ( dir != 0 ) {
+                    dirRepeat += dt;
+                    if ( dir != prevDir || dirRepeat >= 0.24 ) {
+                        const int nextIdx = findNextEnabled( selectedIndex, dir );
+                        if ( nextIdx != selectedIndex ) {
+                            selectedIndex = nextIdx;
+                            ensureSelectedVisible( selectedIndex );
+                            listDirty = true;
+                        }
+                        dirRepeat = ( dir == prevDir ) ? 0.13 : 0.0;
+                    }
+                }
+                else {
+                    dirRepeat = 0.0;
+                }
+                prevDir = dir;
+            }
 #endif
-            if ( cancel && events.isKeyPressed( Key::KEY_ESCAPE ) )
+            if ( cancel && events.isKeyPressed( Key::KEY_ESCAPE ) ) {
                 return -1;
-            for ( size_t i = 0; i < buttons.size(); ++i ) {
-                auto & button = *buttons[i];
-                button.drawOnState( events.isMouseLeftButtonPressedAndHeldInArea( button.area() ) );
-                if ( button.isEnabled() && events.MouseClickLeft( button.area() ) )
-                    return static_cast<int>( i );
+            }
+
+            const Point cursorPos = events.getMouseCursorPos();
+            if ( events.isMouseLeftButtonPressedInArea( { listX, listY, listW, listH } ) ) {
+                touchTracking = true;
+                touchMoved = false;
+                touchStartY = cursorPos.y;
+                touchLastY = cursorPos.y;
+                const int hit = hitTestItem( cursorPos );
+                if ( hit >= 0 && items[hit].isEnabled ) {
+                    pressedIndex = hit;
+                    if ( selectedIndex != hit ) {
+                        selectedIndex = hit;
+                    }
+                    listDirty = true;
+                }
+            }
+            else if ( touchTracking ) {
+                if ( events.isMouseLeftButtonPressed() ) {
+                    if ( std::abs( cursorPos.y - touchStartY ) >= 6 ) {
+                        touchMoved = true;
+                        if ( pressedIndex != -1 ) {
+                            pressedIndex = -1;
+                            listDirty = true;
+                        }
+                    }
+                    if ( touchMoved && maxScroll > 0 ) {
+                        const int32_t dy = cursorPos.y - touchLastY;
+                        if ( dy != 0 ) {
+                            currentScroll = std::clamp<double>( currentScroll - dy, 0.0, static_cast<double>( maxScroll ) );
+                            targetScroll = currentScroll;
+                            listDirty = true;
+                        }
+                    }
+                    touchLastY = cursorPos.y;
+                }
+                else {
+                    const int releaseIdx = touchMoved ? -1 : pressedIndex;
+                    touchTracking = false;
+                    if ( pressedIndex != -1 ) {
+                        pressedIndex = -1;
+                        listDirty = true;
+                    }
+                    if ( releaseIdx >= 0 && items[releaseIdx].isEnabled ) {
+                        return releaseIdx;
+                    }
+                }
+            }
+
+            if ( !touchTracking && std::abs( targetScroll - currentScroll ) > 0.4 ) {
+                currentScroll += ( targetScroll - currentScroll ) * std::min( 1.0, dt * 15.0 );
+                if ( std::abs( targetScroll - currentScroll ) <= 0.4 ) {
+                    currentScroll = targetScroll;
+                }
+            }
+
+            const int curScrollInt = static_cast<int>( std::lround( currentScroll ) );
+            if ( curScrollInt != lastDrawnScroll ) {
+                lastDrawnScroll = curScrollInt;
+                listDirty = true;
+            }
+            const int curInfoInt = static_cast<int>( std::lround( infoScroll ) );
+            if ( curInfoInt != lastDrawnInfoScroll ) {
+                lastDrawnInfoScroll = curInfoInt;
+                infoDirty = true;
+            }
+
+            if ( infoDirty ) {
+                drawInformation();
+            }
+            if ( listDirty ) {
+                redrawList();
+            }
+            if ( infoDirty || listDirty ) {
+                display.render();
             }
         }
         return -1;
     }
+
     bool show3DSAudioSettings( const bool fromAdventureMap )
     {
         auto & conf = Settings::Get();
         bool changed = false;
-        int page = 0;
         int initialFocus = 0;
         while ( true ) {
             const std::string information = std::string( _( "Music" ) ) + ": " + std::to_string( conf.MusicVolume() ) + "/10\n" + _( "Effects" ) + ": "
-                                            + std::to_string( conf.SoundVolume() ) + "/10\n\n" + _( "Select a volume to change it. Values cycle from 0 (off) to 10." );
-            const int choice
-                = show3DSMenu( _( "Audio Settings" ),
-                               page == 0 ? std::vector<std::string>{ _( "Music" ) + std::string( ": " ) + std::to_string( conf.MusicVolume() ),
-                                                                     _( "Effects" ) + std::string( ": " ) + std::to_string( conf.SoundVolume() ), _( "More" ) }
-                                         : std::vector<std::string>{ _( "Music Type" ) + std::string( ": " )
-                                                                         + ( conf.MusicType() == MUSIC_EXTERNAL ? _( "External" ) : _( "MIDI" ) ),
-                                                                     _( "3D Audio" ) + std::string( ": " ) + ( conf.is3DAudioEnabled() ? _( "On" ) : _( "Off" ) ),
-                                                                     _( "Back" ) },
-                               {}, true, information, initialFocus );
+                                            + std::to_string( conf.SoundVolume() ) + "/10\n\n" + _( "Select a setting to change it. Volume cycles from 0 (off) to 10." );
+            const std::vector<std::string> labels{ _( "Music" ) + std::string( ": " ) + std::to_string( conf.MusicVolume() ),
+                                                   _( "Effects" ) + std::string( ": " ) + std::to_string( conf.SoundVolume() ),
+                                                   _( "Music Type" ) + std::string( ": " )
+                                                       + ( conf.MusicType() == MUSIC_EXTERNAL ? _( "External" ) : _( "MIDI" ) ),
+                                                   _( "3D Audio" ) + std::string( ": " ) + ( conf.is3DAudioEnabled() ? _( "On" ) : _( "Off" ) ) };
+            const int choice = show3DSMenu( _( "Audio Settings" ), labels, {}, true, information, initialFocus );
             if ( choice < 0 ) {
                 return changed;
             }
-            if ( choice == 2 ) {
-                page = 1 - page;
-                initialFocus = 0;
-                continue;
-            }
             initialFocus = choice;
-            if ( page == 0 && choice == 0 ) {
+            if ( choice == 0 ) {
                 conf.SetMusicVolume( ( conf.MusicVolume() + 1 ) % 11 );
                 Music::setVolume( 100 * conf.MusicVolume() / 10 );
             }
-            else if ( page == 0 ) {
+            else if ( choice == 1 ) {
                 conf.SetSoundVolume( ( conf.SoundVolume() + 1 ) % 11 );
                 Mixer::setVolume( 100 * conf.SoundVolume() / 10 );
             }
-            else if ( choice == 0 ) {
+            else if ( choice == 2 ) {
                 int type = conf.MusicType() + 1;
                 if ( type == MUSIC_MIDI_EXPANSION && !conf.isPriceOfLoyaltySupported() ) {
                     ++type;
@@ -465,109 +779,93 @@ namespace fheroes2
     void show3DSSettings( const bool fromAdventureMap )
     {
         auto & conf = Settings::Get();
-        int page = 0;
         int initialFocus = 0;
         bool changed = false;
         while ( true ) {
-            std::vector<std::string> labels;
-            std::string information;
             const std::string & lang = conf.getGameLanguage().empty() ? std::string( _( "English" ) ) : conf.getGameLanguage();
-            if ( page == 0 ) {
-                labels = { _( "Language" ), _( "Audio Settings" ), _( "Controls" ), _( "Next page" ) };
-                information = _(
-                    "Choose a setting on the lower screen.\n\nUse the D-pad or Circle Pad to select a button and A to confirm.\n\nB returns to the game or main menu." );
-            }
-            else if ( page == 1 ) {
-                labels = { _( "Interface" ) + std::string( ": " )
-                               + ( conf.getInterfaceType() == InterfaceType::DYNAMIC ? _( "Auto" )
-                                   : conf.getInterfaceType() == InterfaceType::EVIL  ? _( "Evil" )
-                                                                                     : _( "Good" ) ),
-                           _( "Cursor" ) + std::string( ": " ) + ( conf.isMonochromeCursorEnabled() ? _( "Black & White" ) : _( "Color" ) ),
-                           _( "Text Support Mode" ) + std::string( ": " ) + ( conf.isTextSupportModeEnabled() ? _( "On" ) : _( "Off" ) ), _( "Next page" ) };
-                information = std::string( _( "Language" ) ) + ": " + lang + "\n\n"
-                              + _( "Change the interface theme, pointer appearance, or text support mode." );
-            }
-            else if ( page == 2 ) {
-                const std::string battleState
-                    = conf.BattleAutoResolve() ? ( conf.BattleAutoSpellcast() ? _( "Auto" ) : _( "Auto (No Spells)" ) ) : _( "Manual" );
-                labels = { _( "Hero Speed" ) + std::string( ": " ) + std::to_string( conf.HeroesMoveSpeed() ),
-                           _( "Enemy Speed" ) + std::string( ": " ) + std::to_string( conf.AIMoveSpeed() ),
-                           _( "Battles" ) + std::string( ": " ) + battleState, _( "Next page" ) };
-                information = std::string( _( "Hero Speed" ) ) + ": " + std::to_string( conf.HeroesMoveSpeed() ) + "/10\n" + _( "Enemy Speed" ) + ": "
-                              + std::to_string( conf.AIMoveSpeed() ) + "/10\n\n" + _( "Battles" ) + ": " + battleState + "\n"
-                              + _( "Each selection cycles to the next setting." );
-            }
-            else {
-                labels = { _( "Battle Speed" ) + std::string( ": " ) + std::to_string( conf.BattleSpeed() ),
-                           _( "Grid" ) + std::string( ": " ) + ( conf.BattleShowGrid() ? _( "On" ) : _( "Off" ) ),
-                           _( "Damage Info" ) + std::string( ": " ) + ( conf.isBattleShowDamageInfoEnabled() ? _( "On" ) : _( "Off" ) ), _( "First page" ) };
-                information = _( "Adjust battle animation speed, show the battlefield grid, or display attack damage information." );
-            }
+            const std::string battleState
+                = conf.BattleAutoResolve() ? ( conf.BattleAutoSpellcast() ? _( "Auto" ) : _( "Auto (No Spells)" ) ) : _( "Manual" );
+            const std::vector<std::string> labels{
+                _( "Language" ) + std::string( ": " ) + lang,
+                _( "Audio Settings" ),
+                _( "Controls" ),
+                _( "Interface" ) + std::string( ": " )
+                    + ( conf.getInterfaceType() == InterfaceType::DYNAMIC ? _( "Auto" )
+                        : conf.getInterfaceType() == InterfaceType::EVIL  ? _( "Evil" )
+                                                                          : _( "Good" ) ),
+                _( "Cursor" ) + std::string( ": " ) + ( conf.isMonochromeCursorEnabled() ? _( "Black & White" ) : _( "Color" ) ),
+                _( "Text Support Mode" ) + std::string( ": " ) + ( conf.isTextSupportModeEnabled() ? _( "On" ) : _( "Off" ) ),
+                _( "Hero Speed" ) + std::string( ": " ) + std::to_string( conf.HeroesMoveSpeed() ),
+                _( "Enemy Speed" ) + std::string( ": " ) + std::to_string( conf.AIMoveSpeed() ),
+                _( "Battles" ) + std::string( ": " ) + battleState,
+                _( "Battle Speed" ) + std::string( ": " ) + std::to_string( conf.BattleSpeed() ),
+                _( "Grid" ) + std::string( ": " ) + ( conf.BattleShowGrid() ? _( "On" ) : _( "Off" ) ),
+                _( "Damage Info" ) + std::string( ": " ) + ( conf.isBattleShowDamageInfoEnabled() ? _( "On" ) : _( "Off" ) ),
+            };
+            const std::string information
+                = std::string( _( "Choose a setting on the lower screen. Scroll smoothly with the Circle Pad or D-pad, press A to confirm, B to go back." ) )
+                  + "\n\n" + _( "Language" ) + ": " + lang + " | " + _( "Hero Speed" ) + ": " + std::to_string( conf.HeroesMoveSpeed() ) + "/10 | "
+                  + _( "Enemy Speed" ) + ": " + std::to_string( conf.AIMoveSpeed() ) + "/10\n" + _( "Battles" ) + ": " + battleState + " | " + _( "Battle Speed" )
+                  + ": " + std::to_string( conf.BattleSpeed() );
             const int choice = show3DSMenu( _( "Settings" ), labels, {}, true, information, initialFocus );
             if ( choice < 0 ) {
                 break;
             }
-            if ( choice == 3 ) {
-                page = ( page + 1 ) % 4;
-                initialFocus = 0;
-                continue;
-            }
             initialFocus = choice;
-            if ( page == 0 && choice == 0 ) {
+            switch ( choice ) {
+            case 0: {
                 const auto languages = getSupportedLanguages();
                 if ( !languages.empty() ) {
-                    size_t first = 0;
-                    while ( true ) {
-                        const size_t count = std::min<size_t>( 5, languages.size() - first );
-                        std::vector<std::string> languageLabels;
-                        for ( size_t i = 0; i < count; ++i ) {
-                            languageLabels.emplace_back( getLanguageAbbreviation( languages[first + i] ) );
+                    std::vector<std::string> languageLabels;
+                    languageLabels.reserve( languages.size() );
+                    int langInitial = 0;
+                    for ( size_t i = 0; i < languages.size(); ++i ) {
+                        const std::string abbr = getLanguageAbbreviation( languages[i] );
+                        if ( abbr == conf.getGameLanguage() ) {
+                            langInitial = static_cast<int>( i );
                         }
-                        if ( languages.size() > 5 ) {
-                            languageLabels.emplace_back( _( "Next page" ) );
-                        }
-                        const int selection = show3DSMenu( _( "Language" ), languageLabels, {}, true, _( "Select the game language." ) );
-                        if ( selection < 0 ) {
-                            break;
-                        }
-                        if ( static_cast<size_t>( selection ) == count ) {
-                            first = first + count >= languages.size() ? 0 : first + count;
-                            continue;
-                        }
-                        conf.setGameLanguage( getLanguageAbbreviation( languages[first + selection] ) );
+                        languageLabels.emplace_back( abbr );
+                    }
+                    const int selection = show3DSMenu( _( "Language" ), languageLabels, {}, true, _( "Select the game language." ), langInitial );
+                    if ( selection >= 0 ) {
+                        conf.setGameLanguage( getLanguageAbbreviation( languages[selection] ) );
                         changed = true;
-                        break;
                     }
                 }
+                break;
             }
-            else if ( page == 0 && choice == 1 ) {
+            case 1:
                 changed |= show3DSAudioSettings( fromAdventureMap );
-            }
-            else if ( page == 0 ) {
+                break;
+            case 2:
                 show3DSMenu(
                     _( "Controls" ), { _( "Okay" ) }, {}, true,
-                    _( "Circle Pad: pointer | D-pad: pan/menu | A: confirm | B: back | R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File.\nCastle: X Build, Y Well, L Town, Select Menu.\nBattle: L Side, X Spell, Y Skip, Select Menu." ) );
-            }
-            else if ( page == 1 ) {
-                if ( choice == 0 ) {
-                    conf.switchToNextInterfaceType();
-                }
-                else if ( choice == 1 ) {
-                    conf.setMonochromeCursor( !conf.isMonochromeCursorEnabled() );
-                }
-                else {
-                    conf.setTextSupportMode( !conf.isTextSupportModeEnabled() );
-                }
+                    _( "Circle Pad: pointer / scroll text | D-pad: pan / menu | A: confirm | B: back | R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File.\nCastle: Circle Pad moves seamlessly between top buildings and bottom army slots; X Build, Y Well, L Town, Select Menu.\nBattle: 3D Depth Slider zooms view (1:1 to full field); L Side, X Spell, Y Skip, Select Menu." ) );
+                break;
+            case 3:
+                conf.switchToNextInterfaceType();
                 changed = true;
-            }
-            else if ( page == 2 ) {
-                if ( choice == 0 ) {
-                    conf.SetHeroesMoveSpeed( ( conf.HeroesMoveSpeed() + 1 ) % 11 );
-                }
-                else if ( choice == 1 ) {
-                    conf.SetAIMoveSpeed( ( conf.AIMoveSpeed() + 1 ) % 11 );
-                }
-                else if ( !conf.BattleAutoResolve() ) {
+                break;
+            case 4:
+                conf.setMonochromeCursor( !conf.isMonochromeCursorEnabled() );
+                changed = true;
+                break;
+            case 5:
+                conf.setTextSupportMode( !conf.isTextSupportModeEnabled() );
+                changed = true;
+                break;
+            case 6:
+                conf.SetHeroesMoveSpeed( ( conf.HeroesMoveSpeed() + 1 ) % 11 );
+                Game::UpdateGameSpeed();
+                changed = true;
+                break;
+            case 7:
+                conf.SetAIMoveSpeed( ( conf.AIMoveSpeed() + 1 ) % 11 );
+                Game::UpdateGameSpeed();
+                changed = true;
+                break;
+            case 8:
+                if ( !conf.BattleAutoResolve() ) {
                     conf.setBattleAutoResolve( true );
                     conf.setBattleAutoSpellcast( true );
                 }
@@ -579,24 +877,26 @@ namespace fheroes2
                 }
                 Game::UpdateGameSpeed();
                 changed = true;
-            }
-            else {
-                if ( choice == 0 ) {
-                    conf.SetBattleSpeed( conf.BattleSpeed() % 10 + 1 );
-                    Game::UpdateGameSpeed();
-                }
-                else if ( choice == 1 ) {
-                    conf.SetBattleGrid( !conf.BattleShowGrid() );
-                }
-                else {
-                    conf.setBattleDamageInfo( !conf.isBattleShowDamageInfoEnabled() );
-                }
+                break;
+            case 9:
+                conf.SetBattleSpeed( conf.BattleSpeed() % 10 + 1 );
+                Game::UpdateGameSpeed();
                 changed = true;
+                break;
+            case 10:
+                conf.SetBattleGrid( !conf.BattleShowGrid() );
+                changed = true;
+                break;
+            case 11:
+                conf.setBattleDamageInfo( !conf.isBattleShowDamageInfoEnabled() );
+                changed = true;
+                break;
+            default:
+                break;
             }
         }
         if ( changed ) {
             conf.Save( Settings::configFileName );
         }
     }
-
 }

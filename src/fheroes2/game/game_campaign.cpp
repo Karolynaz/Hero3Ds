@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -29,6 +30,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#if defined( TARGET_NINTENDO_3DS )
+#include <3ds.h>
+#endif
 
 #include "army.h"
 #include "army_troop.h"
@@ -48,6 +52,7 @@
 #include "game_hotkeys.h"
 #include "game_io.h"
 #include "game_language.h"
+#include "game_mainmenu_ui.h"
 #include "game_mode.h"
 #include "game_over.h"
 #include "game_video.h"
@@ -69,8 +74,10 @@
 #include "screen.h"
 #include "settings.h"
 #include "skill.h"
+#include "timing.h"
 #include "tools.h"
 #include "translations.h"
+#include "ui_3ds.h"
 #include "ui_button.h"
 #include "ui_campaign.h"
 #include "ui_dialog.h"
@@ -1284,9 +1291,6 @@ fheroes2::GameMode Game::CompleteCampaignScenario( const bool isLoadingSaveFile 
 fheroes2::GameMode Game::SelectCampaignScenario( const fheroes2::GameMode prevMode, const bool allowToRestart )
 {
     fheroes2::Display & display = fheroes2::Display::instance();
-#if defined( TARGET_NINTENDO_3DS )
-    const fheroes2::Scope3DSCastleView campaignView3DS( true );
-#endif
     display.fill( 0 );
     Settings & conf = Settings::Get();
 
@@ -1312,6 +1316,600 @@ fheroes2::GameMode Game::SelectCampaignScenario( const fheroes2::GameMode prevMo
     outputCampaignScenarioInfoInTextSupportMode( allowToRestart );
 
     playCampaignMusic( chosenCampaignID );
+
+#if defined( TARGET_NINTENDO_3DS )
+    const fheroes2::Scope3DSCastleBuildView campaignDual3DS;
+    const std::vector<Campaign::ScenarioBonusData> & bonusChoices = scenario.getBonuses();
+    const uint32_t bonusChoiceCount = static_cast<uint32_t>( bonusChoices.size() );
+    std::optional<int32_t> scenarioBonusId;
+    {
+        const int32_t saveDataBonusId = campaignSaveData.getCurrentScenarioBonusId();
+        if ( bonusChoiceCount > 0 ) {
+            if ( allowToRestart && saveDataBonusId >= 0 && static_cast<uint32_t>( saveDataBonusId ) < bonusChoiceCount ) {
+                scenarioBonusId = saveDataBonusId;
+            }
+            else if ( !allowToRestart ) {
+                scenarioBonusId = 0;
+            }
+        }
+    }
+
+    std::vector<Campaign::ScenarioInfoId> selectableScenarios;
+    if ( allowToRestart ) {
+        selectableScenarios.emplace_back( currentScenarioInfoId );
+    }
+    else {
+        selectableScenarios = campaignSaveData.isStarting() ? campaignData.getStartingScenarios()
+                                                            : Campaign::CampaignData::getScenariosAfter( campaignSaveData.getLastCompletedScenarioInfoID() );
+    }
+
+    int32_t currentDifficulty = campaignSaveData.getDifficulty();
+    const bool isMapPresent = scenario.isMapFilePresent();
+    const std::vector<Campaign::CampaignAwardData> obtainedAwards = campaignSaveData.getObtainedCampaignAwards();
+
+    int scenarioNum = scenario.getScenarioID() + 1;
+    if ( isBetrayalScenario( scenario.getScenarioInfoId() ) ) {
+        scenarioNum = betrayalScenarioId + 1;
+    }
+
+    std::string awardsLine = std::string( _( "Awards" ) ) + ": ";
+    if ( obtainedAwards.empty() ) {
+        awardsLine += _( "None" );
+    }
+    else {
+        for ( size_t i = 0; i < obtainedAwards.size(); ++i ) {
+            if ( i > 0 ) {
+                awardsLine += ", ";
+            }
+            awardsLine += obtainedAwards[i].getName();
+        }
+    }
+
+    const fheroes2::Rect descBox{ 14, 68, 372, 94 };
+    const fheroes2::Rect descTextRoi{ 20, 72, 352, 86 };
+    const fheroes2::Text descText( scenario.getDescription(), fheroes2::FontType::normalWhite() );
+    const int32_t descTotalH = descText.height( descTextRoi.width );
+    const int32_t maxDescScroll = std::max<int32_t>( 0, descTotalH - descTextRoi.height );
+    double descScrollY = 0.0;
+
+    // Pre-render the campaign progress track diagram into a compact image for the top screen.
+    fheroes2::Image trackDiagram( 368, 56 );
+    trackDiagram._disableTransformLayer();
+    {
+        const std::vector<Campaign::ScenarioInfoId> & clearedMaps = campaignSaveData.getFinishedMaps();
+        std::vector<Campaign::ScenarioInfoId> availableMaps;
+        if ( allowToRestart ) {
+            availableMaps.emplace_back( currentScenarioInfoId );
+        }
+        else {
+            availableMaps = selectableScenarios;
+        }
+        bool isBetrayalNext = false;
+        for ( const auto & s : availableMaps ) {
+            if ( isBetrayalScenario( s ) ) {
+                isBetrayalNext = true;
+                break;
+            }
+        }
+        bool isBetrayalDone = false;
+        if ( !isBetrayalNext ) {
+            for ( const auto & s : clearedMaps ) {
+                if ( isBetrayalScenario( s ) ) {
+                    isBetrayalDone = true;
+                    break;
+                }
+            }
+        }
+        int campaignTrack = ICN::UNKNOWN;
+        bool archLower = false;
+        switch ( chosenCampaignID ) {
+        case Campaign::ROLAND_CAMPAIGN:
+            campaignTrack = isBetrayalNext ? ICN::CTRACK04 : ( isBetrayalDone ? ICN::CTRACK02 : ICN::CTRACK00 );
+            break;
+        case Campaign::ARCHIBALD_CAMPAIGN:
+            if ( isBetrayalNext ) {
+                if ( !clearedMaps.empty() && clearedMaps.back().scenarioId == 2 ) {
+                    campaignTrack = ICN::CTRACK05;
+                }
+                else {
+                    campaignTrack = ICN::CTRACK06;
+                    archLower = true;
+                }
+            }
+            else {
+                campaignTrack = isBetrayalDone ? ICN::CTRACK01 : ICN::CTRACK03;
+            }
+            break;
+        case Campaign::PRICE_OF_LOYALTY_CAMPAIGN:
+            campaignTrack = ICN::X_TRACK1;
+            break;
+        case Campaign::DESCENDANTS_CAMPAIGN:
+            campaignTrack = ICN::X_TRACK2;
+            break;
+        case Campaign::WIZARDS_ISLE_CAMPAIGN:
+            campaignTrack = ICN::X_TRACK3;
+            break;
+        case Campaign::VOYAGE_HOME_CAMPAIGN:
+            campaignTrack = ICN::X_TRACK4;
+            break;
+        default:
+            break;
+        }
+
+        fheroes2::Image srcTrack( 580, 132 );
+        srcTrack._disableTransformLayer();
+        srcTrack.fill( fheroes2::GetColorId( 48, 28, 16 ) );
+        const fheroes2::Sprite & trackSpr = Assets::getImage( campaignTrack, 0 );
+        fheroes2::Blit( trackSpr, srcTrack, 12, 8 );
+
+        const auto drawTrackNode = [&]( const Campaign::ScenarioInfoId & info ) {
+            const auto & offsets = getCampaignIconOffsets( info.campaignId, archLower );
+            if ( info.scenarioId < 0 || static_cast<size_t>( info.scenarioId ) >= offsets.size() ) {
+                return;
+            }
+            fheroes2::Point off = offsets[info.scenarioId];
+            off.x *= 37;
+            off.y *= 42;
+            if ( info.campaignId == Campaign::CampaignID::PRICE_OF_LOYALTY_CAMPAIGN && info.scenarioId >= 5 ) {
+                if ( info.scenarioId == 5 )
+                    off.x -= 2;
+                else if ( info.scenarioId == 6 )
+                    off.x -= 1;
+                else if ( info.scenarioId == 7 )
+                    off.x -= 4;
+            }
+            off.x += 10;
+            off.y += 6;
+            int iconsId = -1;
+            uint32_t statusOffset = 0;
+            uint32_t selectedIdx = 0;
+            getScenarioIconId( info, iconsId, statusOffset, selectedIdx );
+            if ( std::find( availableMaps.begin(), availableMaps.end(), info ) != availableMaps.end() ) {
+                const uint32_t idx = ( info == currentScenarioInfoId ) ? selectedIdx : ( statusOffset + SCENARIO_ICON_AVAILABLE );
+                fheroes2::Blit( Assets::getImage( iconsId, idx ), srcTrack, off.x, off.y );
+            }
+            else if ( std::find( clearedMaps.begin(), clearedMaps.end(), info ) != clearedMaps.end() ) {
+                if ( isBetrayalScenario( info ) && static_cast<size_t>( betrayalScenarioId ) < offsets.size() ) {
+                    off = offsets[betrayalScenarioId];
+                    off.x = off.x * 37 + 10;
+                    off.y = off.y * 42 + 6;
+                }
+                fheroes2::Blit( Assets::getImage( iconsId, statusOffset + SCENARIO_ICON_CLEARED ), srcTrack, off.x, off.y );
+            }
+            else if ( !isBetrayalScenario( info ) ) {
+                fheroes2::Blit( Assets::getImage( iconsId, statusOffset + SCENARIO_ICON_UNAVAILABLE ), srcTrack, off.x, off.y );
+            }
+        };
+
+        if ( isBetrayalDone ) {
+            const bool isRoland = ( chosenCampaignID == Campaign::ROLAND_CAMPAIGN );
+            const auto & beforeData = Campaign::CampaignData::getCampaignData( isRoland ? Campaign::ARCHIBALD_CAMPAIGN : Campaign::ROLAND_CAMPAIGN );
+            const auto & currData = Campaign::CampaignData::getCampaignData( isRoland ? Campaign::ROLAND_CAMPAIGN : Campaign::ARCHIBALD_CAMPAIGN );
+            for ( const auto & s : beforeData.getAllScenarios() ) {
+                if ( s.getScenarioID() <= betrayalScenarioId || isBetrayalScenario( s.getScenarioInfoId() ) ) {
+                    drawTrackNode( { s.getCampaignId(), s.getScenarioID() } );
+                }
+            }
+            for ( const auto & s : currData.getAllScenarios() ) {
+                if ( s.getScenarioID() > betrayalScenarioId ) {
+                    drawTrackNode( { s.getCampaignId(), s.getScenarioID() } );
+                }
+            }
+        }
+        else {
+            for ( const auto & s : scenarios ) {
+                drawTrackNode( { s.getCampaignId(), s.getScenarioID() } );
+            }
+        }
+        fheroes2::Resize( srcTrack, trackDiagram );
+    }
+
+    const auto drawTopScreen = [&]() {
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 } );
+        fheroes2::Text titleText( Campaign::getCampaignName( chosenCampaignID ), fheroes2::FontType::normalYellow() );
+        titleText.fitToOneRow( 260 );
+        titleText.draw( 16, 14, display );
+
+        std::string daysStr = std::string( _( "Days" ) ) + ": " + std::to_string( campaignSaveData.getDaysPassed() );
+        const fheroes2::Text daysText( daysStr, fheroes2::FontType::smallWhite() );
+        daysText.draw( 384 - daysText.width(), 16, display );
+
+        std::string scenStr = std::string( _( "Scenario" ) ) + " " + std::to_string( scenarioNum ) + ": " + scenario.getScenarioName();
+        fheroes2::Text scenText( scenStr, fheroes2::FontType::smallYellow() );
+        scenText.fitToOneRow( 368 );
+        scenText.draw( 16, 36, display );
+
+        fheroes2::Text awText( awardsLine, fheroes2::FontType::smallWhite() );
+        awText.fitToOneRow( 368 );
+        awText.draw( 16, 51, display );
+
+        fheroes2::Fill( display, descBox.x, descBox.y, descBox.width, descBox.height, fheroes2::GetColorId( 44, 26, 14 ) );
+        fheroes2::DrawRect( display, descBox, fheroes2::GetColorId( 142, 102, 54 ) );
+
+        const int32_t scrollPx = static_cast<int32_t>( std::lround( descScrollY ) );
+        descText.drawInRoi( descTextRoi.x, descTextRoi.y - scrollPx, descTextRoi.width, display, descTextRoi );
+        if ( maxDescScroll > 0 ) {
+            fheroes2::draw3DSScrollbar( display, { 378, descTextRoi.y, 6, descTextRoi.height }, scrollPx, maxDescScroll, descTextRoi.height, descTotalH );
+        }
+
+        const fheroes2::Rect trackBox{ 14, 166, 372, 60 };
+        fheroes2::DrawRect( display, trackBox, fheroes2::GetColorId( 142, 102, 54 ) );
+        fheroes2::Copy( trackDiagram, 0, 0, display, 16, 168, 368, 56 );
+    };
+
+    const auto drawDescAreaOnly = [&]() {
+        fheroes2::Fill( display, descBox.x + 1, descBox.y + 1, descBox.width - 2, descBox.height - 2, fheroes2::GetColorId( 44, 26, 14 ) );
+        const int32_t scrollPx = static_cast<int32_t>( std::lround( descScrollY ) );
+        descText.drawInRoi( descTextRoi.x, descTextRoi.y - scrollPx, descTextRoi.width, display, descTextRoi );
+        if ( maxDescScroll > 0 ) {
+            fheroes2::draw3DSScrollbar( display, { 378, descTextRoi.y, 6, descTextRoi.height }, scrollPx, maxDescScroll, descTextRoi.height, descTotalH );
+        }
+    };
+
+    enum class CampBtnKind
+    {
+        Branch,
+        Bonus,
+        Difficulty,
+        ViewIntro,
+        StartOrRestart,
+        Cancel
+    };
+    struct CampBtn
+    {
+        CampBtnKind kind{ CampBtnKind::Cancel };
+        int32_t arg{ 0 };
+        fheroes2::Rect rect;
+        bool enabled{ true };
+        fheroes2::Sprite def;
+        fheroes2::Sprite foc;
+        fheroes2::Sprite prs;
+        fheroes2::Sprite dis;
+    };
+    std::vector<CampBtn> btns;
+    const auto rebuildBottomButtons = [&]() {
+        btns.clear();
+        int32_t y = 254;
+        if ( selectableScenarios.size() > 1 ) {
+            size_t branchIdx = 0;
+            for ( size_t i = 0; i < selectableScenarios.size(); ++i ) {
+                if ( selectableScenarios[i] == currentScenarioInfoId ) {
+                    branchIdx = i;
+                    break;
+                }
+            }
+            CampBtn b;
+            b.kind = CampBtnKind::Branch;
+            b.rect = { 16, y, 288, 26 };
+            const std::string lbl = std::string( _( "Scenario" ) ) + " (" + std::to_string( branchIdx + 1 ) + "/" + std::to_string( selectableScenarios.size() ) + "): "
+                                    + scenario.getScenarioName();
+            fheroes2::make3DSButtonSprites( lbl, b.rect.width, b.rect.height, b.def, b.foc, b.prs, b.dis );
+            btns.push_back( std::move( b ) );
+            y += 30;
+        }
+        y += 14;
+        for ( uint32_t i = 0; i < bonusChoiceCount; ++i ) {
+            CampBtn b;
+            b.kind = CampBtnKind::Bonus;
+            b.arg = static_cast<int32_t>( i );
+            b.rect = { 16, y, 288, 28 };
+            const bool isSelected = scenarioBonusId.has_value() && *scenarioBonusId == static_cast<int32_t>( i );
+            const std::string lbl = ( isSelected ? "[*] " : "[ ] " ) + bonusChoices[i].getName();
+            fheroes2::make3DSButtonSprites( lbl, b.rect.width, b.rect.height, b.def, b.foc, b.prs, b.dis );
+            btns.push_back( std::move( b ) );
+            y += 32;
+        }
+        {
+            CampBtn bDiff;
+            bDiff.kind = CampBtnKind::Difficulty;
+            bDiff.rect = { 16, 398, 140, 28 };
+            const std::string lbl = std::string( _( "Diff" ) ) + ": " + getCampaignDifficultyText( currentDifficulty );
+            fheroes2::make3DSButtonSprites( lbl, bDiff.rect.width, bDiff.rect.height, bDiff.def, bDiff.foc, bDiff.prs, bDiff.dis );
+            btns.push_back( std::move( bDiff ) );
+
+            CampBtn bIntro;
+            bIntro.kind = CampBtnKind::ViewIntro;
+            bIntro.rect = { 164, 398, 140, 28 };
+            fheroes2::make3DSButtonSprites( _( "View Intro" ), bIntro.rect.width, bIntro.rect.height, bIntro.def, bIntro.foc, bIntro.prs, bIntro.dis );
+            btns.push_back( std::move( bIntro ) );
+
+            CampBtn bStart;
+            bStart.kind = CampBtnKind::StartOrRestart;
+            bStart.rect = { 16, 432, 140, 32 };
+            bStart.enabled = isMapPresent;
+            fheroes2::make3DSButtonSprites( allowToRestart ? _( "Restart" ) : _( "Start" ), bStart.rect.width, bStart.rect.height, bStart.def, bStart.foc, bStart.prs,
+                                            bStart.dis );
+            btns.push_back( std::move( bStart ) );
+
+            CampBtn bCancel;
+            bCancel.kind = CampBtnKind::Cancel;
+            bCancel.rect = { 164, 432, 140, 32 };
+            fheroes2::make3DSButtonSprites( _( "Cancel" ), bCancel.rect.width, bCancel.rect.height, bCancel.def, bCancel.foc, bCancel.prs, bCancel.dis );
+            btns.push_back( std::move( bCancel ) );
+        }
+    };
+
+    int focusIdx = 0;
+    int pressedIdx = -1;
+    const auto drawBottomScreen = [&]() {
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 } );
+        const int32_t bonusHeaderY = selectableScenarios.size() > 1 ? 284 : 254;
+        if ( bonusChoiceCount > 0 ) {
+            fheroes2::Text( _( "Starting Bonus:" ), fheroes2::FontType::smallYellow() ).draw( 18, bonusHeaderY, display );
+        }
+        for ( size_t i = 0; i < btns.size(); ++i ) {
+            const auto & b = btns[i];
+            const auto & spr = !b.enabled                        ? b.dis
+                               : ( static_cast<int>( i ) == pressedIdx ) ? b.prs
+                               : ( static_cast<int>( i ) == focusIdx )   ? b.foc
+                                                                         : b.def;
+            fheroes2::Copy( spr, 0, 0, display, b.rect.x, b.rect.y, b.rect.width, b.rect.height );
+        }
+    };
+
+    rebuildBottomButtons();
+    for ( size_t i = 0; i < btns.size(); ++i ) {
+        if ( btns[i].kind == CampBtnKind::StartOrRestart && btns[i].enabled ) {
+            focusIdx = static_cast<int>( i );
+            break;
+        }
+    }
+    drawTopScreen();
+    drawBottomScreen();
+    fheroes2::validateFadeInAndRender();
+
+    fheroes2::Time frameTimer;
+    int prevDirX = 0;
+    int prevDirY = 0;
+    double repeatTimer = 0.0;
+    int32_t lastDescScroll = 0;
+    bool readyToLaunch = false;
+    LocalEvent & le = LocalEvent::Get();
+
+    while ( le.HandleEvents() ) {
+        const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+        frameTimer.reset();
+        bool topDirty = false;
+        bool bottomDirty = false;
+
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        circlePosition circle{};
+        hidCircleRead( &circle );
+
+        if ( maxDescScroll > 0 ) {
+            int axis = 0;
+            if ( std::abs( circle.dy ) > 20 ) {
+                axis = -circle.dy;
+            }
+            else if ( held & KEY_L ) {
+                axis = -156;
+            }
+            else if ( held & KEY_R ) {
+                axis = 156;
+            }
+            if ( axis != 0 ) {
+                const int mag = std::min( std::abs( axis ), 156 );
+                const double speed = ( mag - 20 ) * 190.0 / 136.0;
+                descScrollY = std::clamp<double>( descScrollY + ( axis < 0 ? -speed : speed ) * dt, 0.0, static_cast<double>( maxDescScroll ) );
+            }
+        }
+
+        const int dirX = static_cast<int>( ( held & KEY_DRIGHT ) != 0 ) - static_cast<int>( ( held & KEY_DLEFT ) != 0 );
+        const int dirY = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+        if ( dirX != 0 || dirY != 0 ) {
+            repeatTimer += dt;
+            if ( dirX != prevDirX || dirY != prevDirY || repeatTimer >= 0.24 ) {
+                const int step = ( dirY != 0 ) ? dirY : dirX;
+                const int count = static_cast<int>( btns.size() );
+                for ( int k = 0; k < count; ++k ) {
+                    focusIdx = ( focusIdx + step + count ) % count;
+                    if ( btns[focusIdx].enabled ) {
+                        break;
+                    }
+                }
+                bottomDirty = true;
+                repeatTimer = ( dirX == prevDirX && dirY == prevDirY ) ? 0.13 : 0.0;
+            }
+        }
+        else {
+            repeatTimer = 0.0;
+        }
+        prevDirX = dirX;
+        prevDirY = dirY;
+
+        int activatedIdx = -1;
+        for ( size_t i = 0; i < btns.size(); ++i ) {
+            const bool isPressed = le.isMouseLeftButtonPressedAndHeldInArea( btns[i].rect );
+            if ( isPressed && pressedIdx != static_cast<int>( i ) ) {
+                pressedIdx = static_cast<int>( i );
+                focusIdx = static_cast<int>( i );
+                bottomDirty = true;
+            }
+            if ( btns[i].enabled && le.MouseClickLeft( btns[i].rect ) ) {
+                activatedIdx = static_cast<int>( i );
+                pressedIdx = -1;
+                focusIdx = static_cast<int>( i );
+                bottomDirty = true;
+                break;
+            }
+        }
+        if ( pressedIdx >= 0 && !le.isMouseLeftButtonPressed() ) {
+            pressedIdx = -1;
+            bottomDirty = true;
+        }
+
+        if ( activatedIdx < 0 && ( down & ( KEY_A | KEY_START ) ) && focusIdx >= 0 && static_cast<size_t>( focusIdx ) < btns.size() && btns[focusIdx].enabled ) {
+            activatedIdx = focusIdx;
+        }
+        if ( down & ( KEY_B | KEY_SELECT ) ) {
+            if ( !allowToRestart ) {
+                GameOver::Result::Get().Reset();
+            }
+            if ( prevMode == fheroes2::GameMode::LOAD_CAMPAIGN || prevMode == fheroes2::GameMode::MAIN_MENU ) {
+                setDisplayFadeIn();
+            }
+            return prevMode;
+        }
+        if ( ( down & KEY_R ) && maxDescScroll == 0 && focusIdx >= 0 && static_cast<size_t>( focusIdx ) < btns.size() ) {
+            const auto & fb = btns[focusIdx];
+            if ( fb.kind == CampBtnKind::Bonus ) {
+                fheroes2::showStandardTextMessage( bonusChoices[fb.arg].getName(), bonusChoices[fb.arg].getDescription(), Dialog::ZERO );
+                drawTopScreen();
+                drawBottomScreen();
+                display.render();
+                continue;
+            }
+        }
+
+        if ( activatedIdx >= 0 ) {
+            const auto & act = btns[activatedIdx];
+            if ( act.kind == CampBtnKind::Branch ) {
+                size_t curIdx = 0;
+                for ( size_t i = 0; i < selectableScenarios.size(); ++i ) {
+                    if ( selectableScenarios[i] == currentScenarioInfoId ) {
+                        curIdx = i;
+                        break;
+                    }
+                }
+                campaignSaveData.setCurrentScenarioInfo( selectableScenarios[( curIdx + 1 ) % selectableScenarios.size()] );
+                return fheroes2::GameMode::SELECT_CAMPAIGN_SCENARIO;
+            }
+            if ( act.kind == CampBtnKind::Bonus ) {
+                scenarioBonusId = act.arg;
+                rebuildBottomButtons();
+                bottomDirty = true;
+            }
+            else if ( act.kind == CampBtnKind::Difficulty ) {
+                const int initDiff = ( currentDifficulty == Campaign::CampaignDifficulty::Decreased ) ? 0
+                                     : ( currentDifficulty == Campaign::CampaignDifficulty::Increased ) ? 2
+                                                                                                        : 1;
+                const std::string diffInfo
+                    = std::string( getCampaignDifficultyText( Campaign::CampaignDifficulty::Decreased ) ) + ": "
+                      + _( "Choose this difficulty to experience the game's story with decreased challenge. The AI will be weaker than at the default difficulty." )
+                      + "\n\n" + getCampaignDifficultyText( Campaign::CampaignDifficulty::Default ) + ": "
+                      + _( "Choose this difficulty to experience the campaign as close to the original design as possible with the fheroes2 AI." ) + "\n\n"
+                      + getCampaignDifficultyText( Campaign::CampaignDifficulty::Increased ) + ": "
+                      + _( "Choose this difficulty if you want more of a challenge. The AI will be stronger than at the default difficulty." );
+                const int sel = fheroes2::show3DSMenu( _( "Campaign Difficulty" ),
+                                                       { getCampaignDifficultyText( Campaign::CampaignDifficulty::Decreased ),
+                                                         getCampaignDifficultyText( Campaign::CampaignDifficulty::Default ),
+                                                         getCampaignDifficultyText( Campaign::CampaignDifficulty::Increased ) },
+                                                       {}, true, diffInfo, initDiff );
+                if ( sel >= 0 ) {
+                    currentDifficulty = ( sel == 0 ) ? Campaign::CampaignDifficulty::Decreased
+                                        : ( sel == 2 ) ? Campaign::CampaignDifficulty::Increased
+                                                       : Campaign::CampaignDifficulty::Default;
+                    rebuildBottomButtons();
+                }
+                drawTopScreen();
+                drawBottomScreen();
+                display.render();
+                continue;
+            }
+            else if ( act.kind == CampBtnKind::ViewIntro ) {
+                AudioManager::ResetAudio();
+                playPreviousScenarioVideo();
+                playCurrentScenarioVideo();
+                playCampaignMusic( chosenCampaignID );
+                drawTopScreen();
+                drawBottomScreen();
+                display.render();
+                continue;
+            }
+            else if ( act.kind == CampBtnKind::StartOrRestart ) {
+                if ( ( !campaignSaveData.isStarting() || allowToRestart ) && currentDifficulty != campaignSaveData.getDifficulty()
+                     && fheroes2::showStandardTextMessage( _( "Difficulty" ),
+                                                           _( "You have changed the campaign difficulty. The final high score will be calculated based solely on "
+                                                              "the lowest difficulty level for a completed scenario during the campaign. Do you want to proceed?" ),
+                                                           Dialog::YES | Dialog::NO )
+                            == Dialog::NO ) {
+                    drawTopScreen();
+                    drawBottomScreen();
+                    display.render();
+                    continue;
+                }
+                if ( allowToRestart
+                     && fheroes2::showStandardTextMessage( _( "Restart" ), _( "Are you sure you want to restart this scenario?" ), Dialog::YES | Dialog::NO )
+                            == Dialog::NO ) {
+                    drawTopScreen();
+                    drawBottomScreen();
+                    display.render();
+                    continue;
+                }
+                readyToLaunch = true;
+                break;
+            }
+            else if ( act.kind == CampBtnKind::Cancel ) {
+                if ( !allowToRestart ) {
+                    GameOver::Result::Get().Reset();
+                }
+                if ( prevMode == fheroes2::GameMode::LOAD_CAMPAIGN || prevMode == fheroes2::GameMode::MAIN_MENU ) {
+                    setDisplayFadeIn();
+                }
+                return prevMode;
+            }
+        }
+
+        const int32_t curScrollPx = static_cast<int32_t>( std::lround( descScrollY ) );
+        if ( curScrollPx != lastDescScroll ) {
+            lastDescScroll = curScrollPx;
+            topDirty = true;
+        }
+        if ( topDirty ) {
+            drawDescAreaOnly();
+        }
+        if ( bottomDirty ) {
+            drawBottomScreen();
+        }
+        if ( topDirty || bottomDirty ) {
+            display.render();
+        }
+    }
+
+    if ( !readyToLaunch ) {
+        return prevMode;
+    }
+
+    Maps::FileInfo mapInfo = scenario.loadMap();
+    if ( mapInfo.version != GameVersion::RESURRECTION && fheroes2::getCurrentLanguage() == fheroes2::SupportedLanguage::French
+         && fheroes2::getResourceLanguage() == fheroes2::SupportedLanguage::French ) {
+        fheroes2::fixFrenchCharactersForMP2Map( mapInfo.name );
+        fheroes2::fixFrenchCharactersForMP2Map( mapInfo.description );
+    }
+    Campaign::CampaignData::updateScenarioGameplayConditions( currentScenarioInfoId, mapInfo );
+    conf.setCurrentMapInfo( mapInfo );
+    const Campaign::ScenarioBonusData scenarioBonus = [scenarioBonusId, &bonusChoices = std::as_const( bonusChoices )]() -> Campaign::ScenarioBonusData {
+        if ( !scenarioBonusId || scenarioBonusId < 0 || static_cast<size_t>( *scenarioBonusId ) >= bonusChoices.size() ) {
+            return {};
+        }
+        return bonusChoices[*scenarioBonusId];
+    }();
+    if ( scenarioBonus._type == Campaign::ScenarioBonusData::STARTING_RACE || scenarioBonus._type == Campaign::ScenarioBonusData::STARTING_RACE_AND_ARMY ) {
+        SetScenarioBonus( currentScenarioInfoId, { Campaign::ScenarioBonusData::STARTING_RACE, scenarioBonus._subType, scenarioBonus._amount } );
+    }
+    if ( isBetrayalScenario( currentScenarioInfoId ) ) {
+        campaignSaveData.removeAllAwards();
+    }
+    campaignSaveData.setDifficulty( currentDifficulty, campaignSaveData.isStarting() && !allowToRestart );
+    Players & players = conf.GetPlayers();
+    players.SetStartGame();
+    conf.SetGameType( Game::TYPE_CAMPAIGN );
+    const bool isSWCampaign = ( chosenCampaignID == Campaign::ROLAND_CAMPAIGN ) || ( chosenCampaignID == Campaign::ARCHIBALD_CAMPAIGN );
+    if ( !world.LoadMapMP2( mapInfo.filename, isSWCampaign ) ) {
+        fheroes2::showStandardTextMessage( _( "Campaign Scenario loading failure" ), _( "Please make sure that campaign files are correct and present." ),
+                                           Dialog::OK );
+        conf.setCurrentMapInfo( {} );
+        return fheroes2::GameMode::SELECT_CAMPAIGN_SCENARIO;
+    }
+    fheroes2::fadeOutDisplay();
+    if ( scenarioBonus._type != Campaign::ScenarioBonusData::STARTING_RACE ) {
+        SetScenarioBonus( currentScenarioInfoId, scenarioBonus );
+    }
+    applyObtainedCampaignAwards( currentScenarioInfoId, campaignSaveData.getObtainedCampaignAwards() );
+    campaignSaveData.setCurrentScenarioInfo( currentScenarioInfoId, scenarioBonusId.value_or( -1 ) );
+    return fheroes2::GameMode::START_GAME;
+#else
 
     int backgroundIconID = ICN::UNKNOWN;
 
@@ -1710,4 +2308,5 @@ fheroes2::GameMode Game::SelectCampaignScenario( const fheroes2::GameMode prevMo
     }
 
     return prevMode;
+#endif
 }

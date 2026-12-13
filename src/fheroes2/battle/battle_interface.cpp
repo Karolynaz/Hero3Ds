@@ -847,6 +847,11 @@ namespace Battle
             return _border.GetRect();
         }
 
+        const std::vector<std::string> & getMessages() const
+        {
+            return _messages;
+        }
+
         void AddMessage( std::string str )
         {
             // Check if message string fits the log width.
@@ -1538,6 +1543,7 @@ Battle::Interface::~Interface()
 #if defined( TARGET_NINTENDO_3DS )
     // Keep the native crop through fade-out, then end battle presentation
     // before releasing its persistent standard-layout window.
+    fheroes2::set3DSBattleBottomPanel( nullptr, 0, 0 );
     fheroes2::leaveBattle3DSView();
 #endif
 
@@ -1664,6 +1670,7 @@ void Battle::Interface::RedrawPartialFinish()
 
 void Battle::Interface::redrawPreRender()
 {
+#if !defined( TARGET_NINTENDO_3DS )
     const auto turnOrderState = Settings::Get().getBattleTurnOrderState();
     if ( turnOrderState != BattleTurnOrderState::OFF ) {
         const Unit * unit = nullptr;
@@ -1678,6 +1685,7 @@ void Battle::Interface::redrawPreRender()
         _turnOrder.restore();
         _turnOrder.clear();
     }
+#endif
 
 #ifdef WITH_DEBUG
     if ( IS_DEVEL() ) {
@@ -1697,6 +1705,10 @@ void Battle::Interface::redrawPreRender()
 
 void Battle::Interface::RedrawInterface()
 {
+#if defined( TARGET_NINTENDO_3DS )
+    _redraw3DSBattleBottomPanel( status.getMessage() );
+    return;
+#else
     status.redraw( fheroes2::Display::instance() );
 
     _buttonAuto.draw();
@@ -1708,6 +1720,7 @@ void Battle::Interface::RedrawInterface()
     if ( listlog && listlog->isOpenLog() ) {
         listlog->Redraw();
     }
+#endif
 }
 
 void Battle::Interface::RedrawArmies()
@@ -3205,9 +3218,11 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
     _highlightUnitMovementArea = nullptr;
     const bool highlightUnitMovementArea = conf.isBattleMovementAreaHighlightEnabled();
 
+#if !defined( TARGET_NINTENDO_3DS )
     _buttonAuto.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( _buttonAuto.area() ) );
     _buttonSettings.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( _buttonSettings.area() ) );
     _buttonSkip.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( _buttonSkip.area() ) );
+#endif
 
     if ( le.isAnyKeyPressed() ) {
         // Skip the turn
@@ -3256,6 +3271,13 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
         }
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    _handle3DSBattleBottomTouch( unit, actions, _needRedraw );
+    if ( humanturn_exit ) {
+        return;
+    }
+#endif
+
     // Add offsets to inner objects
     fheroes2::Rect battleFieldRect{ _interfacePosition.x, _interfacePosition.y, _interfacePosition.width, _interfacePosition.height - status.height };
 
@@ -3264,6 +3286,7 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
         _swipeAttack = {};
     }
 
+#if !defined( TARGET_NINTENDO_3DS )
     bool doListlogProcessing = listlog && listlog->isOpenLog();
 
     if ( doListlogProcessing ) {
@@ -3282,7 +3305,9 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
 
         listlog->QueueEventProcessing();
     }
-    else if ( Arena::GetTower( TowerType::TWR_CENTER ) && le.isMouseCursorPosInArea( _ballistaTowerRect ) ) {
+    else
+#endif
+    if ( Arena::GetTower( TowerType::TWR_CENTER ) && le.isMouseCursorPosInArea( _ballistaTowerRect ) ) {
         cursor.SetThemes( Cursor::WAR_INFO );
         msg = _( "View Ballista info" );
 
@@ -3298,6 +3323,7 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
             fheroes2::showStandardTextMessage( _( "Ballista" ), ballistaMessage, le.isMouseRightButtonPressed() ? Dialog::ZERO : Dialog::OK );
         }
     }
+#if !defined( TARGET_NINTENDO_3DS )
     else if ( ( conf.getBattleTurnOrderState() != BattleTurnOrderState::OFF ) && le.isMouseCursorPosInArea( _turnOrder.getRenderingRoi() ) ) {
         cursor.SetThemes( Cursor::POINTER );
         if ( _turnOrder.queueEventProcessing( *this, msg, _interfacePosition.getPosition(), highlightUnitMovementArea ) ) {
@@ -3349,6 +3375,7 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
                                                Dialog::ZERO );
         }
     }
+#endif
     else if ( _attackingOpponent && le.isMouseCursorPosInArea( _attackingOpponent->GetArea() + _interfacePosition.getPosition() ) ) {
         const fheroes2::Rect attackingOpponentArea = _attackingOpponent->GetArea() + _interfacePosition.getPosition();
         if ( arena.GetCurrentColor() == arena.getAttackingArmyColor() ) {
@@ -3518,12 +3545,21 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
     }
 }
 
-void Battle::Interface::HumanCastSpellTurn( const Unit & /* unused */, Actions & actions, std::string & msg )
+void Battle::Interface::HumanCastSpellTurn( const Unit & unit, Actions & actions, std::string & msg )
 {
     Cursor & cursor = Cursor::Get();
     LocalEvent & le = LocalEvent::Get();
 
     BoardActionIntentUpdater boardActionIntentUpdater( _boardActionIntent, le.isMouseEventFromTouchpad() );
+
+#if defined( TARGET_NINTENDO_3DS )
+    _handle3DSBattleBottomTouch( unit, actions, _needRedraw );
+    if ( humanturn_exit || !humanturn_spell.isValid() ) {
+        return;
+    }
+#else
+    (void)unit;
+#endif
 
     // Cancel the spellcast
     if ( le.isMouseRightButtonPressed() || Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL ) ) {
@@ -7732,6 +7768,467 @@ void Battle::Interface::_focus3DSAction( const fheroes2::Point & position ) cons
 {
     if ( arena.GetCurrentForce().GetControl() & CONTROL_AI ) {
         fheroes2::focus3DSBattleCamera( position + _interfacePosition.getPosition() );
+    }
+}
+
+void Battle::Interface::_redraw3DSBattleBottomPanel( const std::string & statusMsg )
+{
+    constexpr int32_t panelW = 320;
+    constexpr int32_t panelH = 240;
+
+    if ( _battleBottomPanel.width() != panelW || _battleBottomPanel.height() != panelH ) {
+        _battleBottomPanel.resize( panelW, panelH );
+        _battleBottomPanel._disableTransformLayer();
+    }
+
+    // Warm dark wood/leather framed base using our 9-slice bottom UI frame.
+    fheroes2::draw3DSPanelTo( _battleBottomPanel, { 0, 0, panelW, panelH } );
+
+    const uint8_t boxFill = fheroes2::GetColorId( 24, 15, 9 );
+    const uint8_t boxBorder = fheroes2::GetColorId( 116, 82, 44 );
+    const uint8_t boxInnerShadow = fheroes2::GetColorId( 14, 8, 4 );
+    const uint8_t activeFrame = fheroes2::GetColorId( 252, 224, 108 );
+
+    // 1. Top Band: Clickable Turn Order strip (up to 8 creature icons, 34x34 each).
+    const fheroes2::Rect turnStrip{ 6, 4, 308, 40 };
+    fheroes2::Fill( _battleBottomPanel, turnStrip.x, turnStrip.y, turnStrip.width, turnStrip.height, boxFill );
+    fheroes2::DrawRect( _battleBottomPanel, turnStrip, boxBorder );
+
+    for ( auto & slot : _battleTurnOrderSlots ) {
+        slot = { nullptr, {} };
+    }
+
+    const Unit * hoveredUnit = nullptr;
+    if ( Board::isValidIndex( _currentCellIndex ) ) {
+        if ( const Cell * cell = Board::GetCell( _currentCellIndex ); cell != nullptr ) {
+            hoveredUnit = cell->GetUnit();
+        }
+    }
+
+    if ( !_turnOrder._orderOfUnits.expired() ) {
+        const std::shared_ptr<const Units> unitsOrder = _turnOrder._orderOfUnits.lock();
+        const int32_t validUnitCount = static_cast<int32_t>( std::count_if( unitsOrder->begin(), unitsOrder->end(), []( const Unit * u ) {
+            return u != nullptr && u->isValid();
+        } ) );
+
+        constexpr int32_t slotSize = 34;
+        constexpr int32_t maxSlots = 8;
+        const int32_t unitsToDraw = std::min( maxSlots, validUnitCount );
+        const fheroes2::Sprite & bgTile = Assets::getImage( ICN::SWAPWIN, 0 );
+        int32_t slotIdx = 0;
+        int32_t unitsProcessed = 0;
+
+        for ( const Unit * u : *unitsOrder ) {
+            if ( slotIdx >= unitsToDraw ) {
+                break;
+            }
+            if ( u == nullptr || !u->isValid() ) {
+                continue;
+            }
+            if ( u->Modes( Battle::TR_MOVED ) && ( validUnitCount - unitsProcessed > unitsToDraw ) ) {
+                ++unitsProcessed;
+                continue;
+            }
+
+            const fheroes2::Rect slotRect{ 10 + slotIdx * 38, 7, slotSize, slotSize };
+            _battleTurnOrderSlots[slotIdx] = { u, slotRect };
+
+            uint8_t unitColor = GetArmyColorFromPlayerColor( u->GetCurrentColor() );
+            if ( u == _currentUnit || u == hoveredUnit || slotIdx == _pressedBattleTurnSlot ) {
+                unitColor = _contourColor;
+            }
+
+            fheroes2::Copy( bgTile, 37, 268, _battleBottomPanel, slotRect.x + 1, slotRect.y + 1, slotRect.width - 2, slotRect.height - 2 );
+
+            const fheroes2::Sprite & monsterSprite = Assets::getImage( ICN::MONS32, u->GetSpriteIndex() );
+            const int32_t sprX = slotRect.x + ( slotRect.width - monsterSprite.width() ) / 2;
+            const int32_t sprY = slotRect.y + slotRect.height - monsterSprite.height() - ( monsterSprite.height() + 3 < slotRect.height ? 3 : 0 );
+            const bool revert = ( u->GetColor() == _turnOrder._opponentColor );
+            if ( u->Modes( Battle::CAP_MIRRORIMAGE ) ) {
+                fheroes2::Sprite mirrored = monsterSprite;
+                fheroes2::ApplyPalette( mirrored, PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+                fheroes2::Blit( mirrored, 0, 0, _battleBottomPanel, sprX, sprY, monsterSprite.width(), monsterSprite.height(), revert );
+            }
+            else {
+                fheroes2::Blit( monsterSprite, 0, 0, _battleBottomPanel, sprX, sprY, monsterSprite.width(), monsterSprite.height(), revert );
+            }
+
+            const fheroes2::Text countText( fheroes2::abbreviateNumber( static_cast<int32_t>( u->GetCount() ) ), fheroes2::FontType::smallWhite() );
+            countText.drawInRoi( slotRect.x + 2, slotRect.y + 2, _battleBottomPanel, slotRect );
+
+            fheroes2::DrawRect( _battleBottomPanel, slotRect, unitColor );
+
+            if ( u->Modes( Battle::TR_MOVED ) ) {
+                fheroes2::ApplyPalette( _battleBottomPanel, slotRect.x, slotRect.y, _battleBottomPanel, slotRect.x, slotRect.y, slotRect.width, slotRect.height,
+                                        PAL::GetPalette( PAL::PaletteType::GRAY ) );
+                fheroes2::ApplyPalette( _battleBottomPanel, slotRect.x, slotRect.y, _battleBottomPanel, slotRect.x, slotRect.y, slotRect.width, slotRect.height, 3 );
+            }
+
+            if ( u == _currentUnit || slotIdx == _pressedBattleTurnSlot ) {
+                fheroes2::DrawRect( _battleBottomPanel, { slotRect.x - 1, slotRect.y - 1, slotRect.width + 2, slotRect.height + 2 }, activeFrame );
+            }
+            else if ( u == hoveredUnit ) {
+                fheroes2::DrawRect( _battleBottomPanel, { slotRect.x - 1, slotRect.y - 1, slotRect.width + 2, slotRect.height + 2 },
+                                    fheroes2::GetColorId( 196, 224, 252 ) );
+            }
+
+            ++slotIdx;
+            ++unitsProcessed;
+        }
+    }
+
+    // 2. Second Band: Zero-delay Instant Damage / Spell / Unit Info box.
+    const fheroes2::Rect infoBox{ 10, 47, 300, 56 };
+    fheroes2::Fill( _battleBottomPanel, infoBox.x, infoBox.y, infoBox.width, infoBox.height, boxFill );
+    fheroes2::DrawRect( _battleBottomPanel, infoBox, boxBorder );
+    fheroes2::DrawRect( _battleBottomPanel, { infoBox.x + 1, infoBox.y + 1, infoBox.width - 2, infoBox.height - 2 }, boxInnerShadow );
+
+    std::string line1;
+    std::string line2;
+    std::string line3;
+    fheroes2::FontType font1 = fheroes2::FontType::normalYellow();
+    fheroes2::FontType font2 = fheroes2::FontType::normalWhite();
+    fheroes2::FontType font3 = fheroes2::FontType::smallWhite();
+
+    if ( humanturn_spell.isValid() ) {
+        const HeroBase * hero = _currentUnit ? _currentUnit->GetCurrentOrArmyCommander() : nullptr;
+        line1 = std::string( _( "Spell:" ) ) + " " + humanturn_spell.GetName();
+        if ( hoveredUnit && hero && humanturn_spell.isDamage() && hoveredUnit->AllowApplySpell( humanturn_spell, hero ) ) {
+            const int spellPower = hero->GetPower();
+            const uint32_t dmg = hoveredUnit->CalculateSpellDamage( humanturn_spell, spellPower, hero, 0, true );
+            const uint32_t kills = hoveredUnit->HowManyWillBeKilled( dmg );
+            line2 = std::string( hoveredUnit->GetName() ) + " x" + std::to_string( hoveredUnit->GetCount() );
+            line3 = std::string( _( "Damage:" ) ) + " " + std::to_string( dmg ) + "   " + std::string( _( "Kill:" ) ) + " " + std::to_string( kills )
+                    + "   HP: " + std::to_string( hoveredUnit->GetHitPointsLeft() ) + "/" + std::to_string( hoveredUnit->GetHitPoints() );
+        }
+        else {
+            line2 = statusMsg.empty() ? _( "Select spell target on top screen" ) : statusMsg;
+            line3 = _( "Tap Cancel or press B to abort spell" );
+        }
+    }
+    else if ( _currentUnit != nullptr && hoveredUnit != nullptr && CursorAttack( Cursor::Get().Themes() ) ) {
+        uint32_t minDmg = 0;
+        uint32_t maxDmg = 0;
+        if ( hoveredUnit->Modes( Battle::CAP_MIRRORIMAGE ) ) {
+            minDmg = hoveredUnit->GetHitPoints();
+            maxDmg = minDmg;
+        }
+        else {
+            minDmg = _currentUnit->CalculateMinDamage( *hoveredUnit );
+            maxDmg = _currentUnit->CalculateMaxDamage( *hoveredUnit );
+        }
+        const uint32_t minKill = hoveredUnit->HowManyWillBeKilled( minDmg );
+        const uint32_t maxKill = hoveredUnit->HowManyWillBeKilled( maxDmg );
+
+        line1 = std::string( hoveredUnit->GetName() ) + " x" + std::to_string( hoveredUnit->GetCount() )
+                + "  (HP " + std::to_string( hoveredUnit->GetHitPointsLeft() ) + "/" + std::to_string( hoveredUnit->GetHitPoints() ) + ")";
+        line2 = std::string( _( "Damage:" ) ) + " "
+                + ( minDmg == maxDmg ? std::to_string( maxDmg ) : ( std::to_string( minDmg ) + "-" + std::to_string( maxDmg ) ) )
+                + "   " + std::string( _( "Kill:" ) ) + " "
+                + ( minKill == maxKill ? std::to_string( maxKill ) : ( std::to_string( minKill ) + "-" + std::to_string( maxKill ) ) );
+
+        const bool isRangedAttack = _currentUnit->isArchers() && !_currentUnit->isHandFighting();
+        if ( _currentUnit->isIgnoringRetaliation() || isRangedAttack ) {
+            line3 = _( "Retaliation: No" );
+        }
+        else if ( hoveredUnit->isRetaliationAllowed() ) {
+            line3 = _( "Retaliation: YES" );
+        }
+        else {
+            line3 = _( "Retaliation: Used" );
+        }
+        line3 += "   Atk " + std::to_string( hoveredUnit->GetAttack() ) + "  Def " + std::to_string( hoveredUnit->GetDefense() );
+    }
+    else if ( hoveredUnit != nullptr ) {
+        line1 = std::string( hoveredUnit->GetName() ) + " x" + std::to_string( hoveredUnit->GetCount() );
+        line2 = "Atk " + std::to_string( hoveredUnit->GetAttack() ) + "  Def " + std::to_string( hoveredUnit->GetDefense() )
+                + "  Dmg " + std::to_string( hoveredUnit->GetDamageMin() ) + "-" + std::to_string( hoveredUnit->GetDamageMax() );
+        line3 = "HP " + std::to_string( hoveredUnit->GetHitPointsLeft() ) + "/" + std::to_string( hoveredUnit->GetHitPoints() )
+                + "   Spd: " + hoveredUnit->GetSpeedString();
+        if ( hoveredUnit->isArchers() ) {
+            line3 += "   Shots " + std::to_string( hoveredUnit->GetShots() );
+        }
+    }
+    else {
+        if ( _currentUnit != nullptr ) {
+            line1 = std::string( _( "Active:" ) ) + " " + _currentUnit->GetName() + " x" + std::to_string( _currentUnit->GetCount() );
+        }
+        else {
+            line1 = _( "Battlefield" );
+        }
+        line2 = statusMsg.empty() ? _( "Aim with Circle Pad or Touchpad" ) : statusMsg;
+        line3 = _( "3D Slider: Zoom Out   |   L/R or Tap: Inspect" );
+    }
+
+    auto drawInfoLine = [&]( const std::string & str, const fheroes2::FontType & ft, const int32_t y ) {
+        if ( str.empty() ) {
+            return;
+        }
+        fheroes2::Text txt( str, ft );
+        txt.fitToOneRow( infoBox.width - 12 );
+        txt.draw( infoBox.x + 6, y, _battleBottomPanel );
+    };
+    drawInfoLine( line1, font1, infoBox.y + 5 );
+    drawInfoLine( line2, font2, infoBox.y + 23 );
+    drawInfoLine( line3, font3, infoBox.y + 41 );
+
+    // 3. Third Band: Scrollable Battle Log box + Up/Down buttons + scrollbar.
+    _battleLogBoxRect = { 10, 106, 300, 90 };
+    _battleLogUpRect = { 290, 108, 18, 16 };
+    _battleLogDownRect = { 290, 178, 18, 16 };
+    const fheroes2::Rect logTrack{ 295, 126, 8, 50 };
+
+    fheroes2::Fill( _battleBottomPanel, _battleLogBoxRect.x, _battleLogBoxRect.y, _battleLogBoxRect.width, _battleLogBoxRect.height, boxFill );
+    fheroes2::DrawRect( _battleBottomPanel, _battleLogBoxRect, boxBorder );
+
+    constexpr int32_t logTextMaxW = 272;
+    std::vector<std::string> wrappedLines;
+    if ( listlog ) {
+        for ( const std::string & raw : listlog->getMessages() ) {
+            if ( raw.empty() ) {
+                continue;
+            }
+            size_t start = 0;
+            while ( start < raw.size() ) {
+                std::string candidate = raw.substr( start );
+                if ( fheroes2::Text( candidate, fheroes2::FontType::smallWhite() ).width() <= logTextMaxW ) {
+                    wrappedLines.push_back( std::move( candidate ) );
+                    break;
+                }
+                size_t splitPos = std::string::npos;
+                size_t searchPos = raw.size();
+                while ( searchPos > start ) {
+                    const size_t space = raw.rfind( ' ', searchPos - 1 );
+                    if ( space == std::string::npos || space <= start ) {
+                        break;
+                    }
+                    if ( fheroes2::Text( raw.substr( start, space - start ), fheroes2::FontType::smallWhite() ).width() <= logTextMaxW ) {
+                        splitPos = space;
+                        break;
+                    }
+                    searchPos = space;
+                }
+                if ( splitPos == std::string::npos ) {
+                    fheroes2::Text cut( raw.substr( start ), fheroes2::FontType::smallWhite() );
+                    cut.fitToOneRow( logTextMaxW );
+                    wrappedLines.push_back( cut.text() );
+                    break;
+                }
+                wrappedLines.push_back( raw.substr( start, splitPos - start ) );
+                start = splitPos + 1;
+            }
+        }
+    }
+
+    constexpr int32_t visibleLogLines = 6;
+    constexpr int32_t logLineStep = 13;
+    _battleLogMaxScroll = std::max<int32_t>( 0, static_cast<int32_t>( wrappedLines.size() ) - visibleLogLines );
+    const size_t msgCount = listlog ? listlog->getMessages().size() : 0;
+    if ( msgCount != _lastBattleLogCount ) {
+        _lastBattleLogCount = msgCount;
+        _battleLogScroll = _battleLogMaxScroll;
+    }
+    _battleLogScroll = std::clamp<int32_t>( _battleLogScroll, 0, _battleLogMaxScroll );
+
+    if ( wrappedLines.empty() ) {
+        const fheroes2::Text emptyTxt( _( "Battle log is empty." ), fheroes2::FontType::smallWhite() );
+        emptyTxt.draw( _battleLogBoxRect.x + 6, _battleLogBoxRect.y + 6, _battleBottomPanel );
+    }
+    else {
+        const int32_t firstLine = _battleLogScroll;
+        const int32_t endLine = std::min<int32_t>( static_cast<int32_t>( wrappedLines.size() ), firstLine + visibleLogLines );
+        for ( int32_t i = firstLine; i < endLine; ++i ) {
+            const fheroes2::Text rowTxt( wrappedLines[i], fheroes2::FontType::smallWhite() );
+            rowTxt.draw( _battleLogBoxRect.x + 6, _battleLogBoxRect.y + 5 + ( i - firstLine ) * logLineStep, _battleBottomPanel );
+        }
+    }
+
+    auto drawArrowBtn = [&]( const fheroes2::Rect & r, const bool up, const bool enabled ) {
+        fheroes2::Fill( _battleBottomPanel, r.x, r.y, r.width, r.height, enabled ? fheroes2::GetColorId( 64, 42, 24 ) : fheroes2::GetColorId( 32, 24, 18 ) );
+        fheroes2::DrawRect( _battleBottomPanel, r, enabled ? fheroes2::GetColorId( 176, 136, 72 ) : fheroes2::GetColorId( 88, 72, 56 ) );
+        const uint8_t fg = enabled ? fheroes2::GetColorId( 246, 228, 168 ) : fheroes2::GetColorId( 104, 96, 88 );
+        const int32_t cx = r.x + r.width / 2;
+        const int32_t cy = r.y + r.height / 2;
+        for ( int32_t row = 0; row < 4; ++row ) {
+            const int32_t py = up ? ( cy - 2 + row ) : ( cy + 2 - row );
+            fheroes2::DrawLine( _battleBottomPanel, { cx - row, py }, { cx + row, py }, fg );
+        }
+    };
+    drawArrowBtn( _battleLogUpRect, true, _battleLogScroll > 0 );
+    drawArrowBtn( _battleLogDownRect, false, _battleLogScroll < _battleLogMaxScroll );
+    if ( _battleLogMaxScroll > 0 ) {
+        fheroes2::draw3DSScrollbar( _battleBottomPanel, logTrack, _battleLogScroll, _battleLogMaxScroll, visibleLogLines, static_cast<int32_t>( wrappedLines.size() ) );
+    }
+
+    // 4. Fourth Band: 6 Bottom Action Buttons (classic light-stone HoMM2 style).
+    const bool isHumanControl = ( _currentUnit != nullptr ) && !arena.AutoCombatInProgress() && !( arena.GetCurrentForce().GetControl() & CONTROL_AI );
+    const HeroBase * hero = _currentUnit ? _currentUnit->GetCurrentOrArmyCommander() : nullptr;
+    const bool canCast = isHumanControl && ( hero != nullptr ) && hero->HaveSpellBook() && !arena.isDisableCastSpell( Spell::NONE );
+    const bool canAuto = isHumanControl && arena.CanToggleAutoCombat() && !arena.AutoCombatInProgress();
+    const bool canRetreat = isHumanControl && arena.CanRetreatOpponent( _currentUnit->GetCurrentOrArmyColor() );
+    const bool canSurrender = isHumanControl && arena.CanSurrenderOpponent( _currentUnit->GetCurrentOrArmyColor() );
+
+    const std::array<std::string, 6> btnLabels = {
+        humanturn_spell.isValid() ? _( "Cancel" ) : _( "Spell" ),
+        _( "Skip" ),
+        _( "Auto" ),
+        _( "Flee" ),
+        _( "Surr." ),
+        _( "Opts" )
+    };
+    _battleActionEnabled = {
+        humanturn_spell.isValid() || canCast,
+        isHumanControl && !humanturn_spell.isValid(),
+        canAuto && !humanturn_spell.isValid(),
+        canRetreat && !humanturn_spell.isValid(),
+        canSurrender && !humanturn_spell.isValid(),
+        !humanturn_spell.isValid()
+    };
+
+    constexpr int32_t btnW = 48;
+    constexpr int32_t btnH = 32;
+    constexpr int32_t btnGap = 4;
+    constexpr int32_t btnStartX = 6;
+    constexpr int32_t btnY = 201;
+
+    for ( int i = 0; i < 6; ++i ) {
+        _battleActionRects[i] = { btnStartX + i * ( btnW + btnGap ), btnY, btnW, btnH };
+        fheroes2::Sprite spDefault;
+        fheroes2::Sprite spFocused;
+        fheroes2::Sprite spPressed;
+        fheroes2::Sprite spDisabled;
+        fheroes2::make3DSButtonSprites( btnLabels[i], btnW, btnH, spDefault, spFocused, spPressed, spDisabled );
+
+        const fheroes2::Sprite & chosen = !_battleActionEnabled[i] ? spDisabled : ( _pressedBattleBtn == i ? spPressed : spDefault );
+        fheroes2::Copy( chosen, 0, 0, _battleBottomPanel, _battleActionRects[i].x, _battleActionRects[i].y, btnW, btnH );
+    }
+
+    fheroes2::set3DSBattleBottomPanel( _battleBottomPanel.image(), panelW, panelH );
+}
+
+void Battle::Interface::_handle3DSBattleBottomTouch( const Unit & unit, Actions & actions, bool & needRedraw )
+{
+    fheroes2::Point touchPos;
+    bool held = false;
+    bool pressed = false;
+    bool released = false;
+    fheroes2::poll3DSBattleBottomTouch( touchPos, held, pressed, released );
+
+    auto rectContains = []( const fheroes2::Rect & r, const fheroes2::Point & p ) {
+        return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
+    };
+
+    if ( pressed ) {
+        _pressedBattleBtn = -1;
+        _pressedBattleTurnSlot = -1;
+        _battleLogDragging = false;
+
+        if ( rectContains( _battleLogUpRect, touchPos ) ) {
+            if ( _battleLogScroll > 0 ) {
+                --_battleLogScroll;
+                needRedraw = true;
+            }
+            return;
+        }
+        if ( rectContains( _battleLogDownRect, touchPos ) ) {
+            if ( _battleLogScroll < _battleLogMaxScroll ) {
+                ++_battleLogScroll;
+                needRedraw = true;
+            }
+            return;
+        }
+        if ( rectContains( _battleLogBoxRect, touchPos ) && _battleLogMaxScroll > 0 ) {
+            _battleLogDragging = true;
+            _battleLogDragY = touchPos.y;
+            return;
+        }
+
+        for ( int i = 0; i < 6; ++i ) {
+            if ( _battleActionEnabled[i] && rectContains( _battleActionRects[i], touchPos ) ) {
+                _pressedBattleBtn = i;
+                needRedraw = true;
+                return;
+            }
+        }
+
+        for ( int i = 0; i < 8; ++i ) {
+            if ( _battleTurnOrderSlots[i].first != nullptr && rectContains( _battleTurnOrderSlots[i].second, touchPos ) ) {
+                _pressedBattleTurnSlot = i;
+                needRedraw = true;
+                return;
+            }
+        }
+    }
+
+    if ( held && _battleLogDragging && _battleLogMaxScroll > 0 ) {
+        const int32_t dy = touchPos.y - _battleLogDragY;
+        if ( std::abs( dy ) >= 12 ) {
+            const int32_t step = dy / 12;
+            const int32_t nextScroll = std::clamp<int32_t>( _battleLogScroll - step, 0, _battleLogMaxScroll );
+            if ( nextScroll != _battleLogScroll ) {
+                _battleLogScroll = nextScroll;
+                needRedraw = true;
+            }
+            _battleLogDragY += step * 12;
+        }
+    }
+
+    if ( released ) {
+        const int clickedBtn = _pressedBattleBtn;
+        const int clickedSlot = _pressedBattleTurnSlot;
+        const bool hadState = ( clickedBtn >= 0 ) || ( clickedSlot >= 0 ) || _battleLogDragging;
+        _pressedBattleBtn = -1;
+        _pressedBattleTurnSlot = -1;
+        _battleLogDragging = false;
+        if ( hadState ) {
+            needRedraw = true;
+        }
+
+        if ( clickedBtn >= 0 && rectContains( _battleActionRects[clickedBtn], touchPos ) && _battleActionEnabled[clickedBtn] ) {
+            switch ( clickedBtn ) {
+            case 0:
+                if ( humanturn_spell.isValid() ) {
+                    popup.reset();
+                    humanturn_spell = Spell::NONE;
+                    _teleportSpellSrcIdx = -1;
+                }
+                else {
+                    ProcessingHeroDialogResult( 1, actions );
+                }
+                needRedraw = true;
+                break;
+            case 1:
+                actions.emplace_back( Command::SKIP, unit.GetUID() );
+                humanturn_exit = true;
+                break;
+            case 2:
+                OpenAutoModeDialog( unit, actions );
+                needRedraw = true;
+                break;
+            case 3:
+                ProcessingHeroDialogResult( 2, actions );
+                needRedraw = true;
+                break;
+            case 4:
+                ProcessingHeroDialogResult( 3, actions );
+                needRedraw = true;
+                break;
+            case 5:
+                _open3DSBattleMenu( unit, actions );
+                needRedraw = true;
+                break;
+            default:
+                break;
+            }
+            return;
+        }
+
+        if ( clickedSlot >= 0 && rectContains( _battleTurnOrderSlots[clickedSlot].second, touchPos ) ) {
+            if ( const Unit * infoUnit = _battleTurnOrderSlots[clickedSlot].first; infoUnit != nullptr && infoUnit->isValid() ) {
+                Dialog::ArmyInfo( *infoUnit, Dialog::BUTTONS, infoUnit->isReflect() );
+                needRedraw = true;
+            }
+        }
     }
 }
 #endif

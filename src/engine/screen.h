@@ -39,10 +39,12 @@ namespace fheroes2
     bool is3DSAdventureLayout();
     void set3DSAdventureEdgeScroll( Point direction );
     Point get3DSAdventureEdgeScroll();
+    void set3DSAdventureResourceOverlay( const uint8_t * pixels, const uint8_t * transform, int width, int height );
+    const uint8_t * get3DSAdventureResourceOverlay( int & width, int & height, const uint8_t *& transform );
     void set3DSLastInputTouch( bool touch );
     bool was3DSLastInputTouch();
-    // Battle keeps its original 640x480 canvas, uniformly scales its field to
-    // 380 pixels wide, and projects the existing footer onto the bottom screen.
+    // Battle keeps its original 640x480 canvas, supports 3D-slider zoom from
+    // 1:1 (400x240) to full battlefield, and uses a dedicated 320x240 bottom UI.
     void enterBattle3DSView();
     void leaveBattle3DSView();
     bool is3DSBattleView();
@@ -51,6 +53,12 @@ namespace fheroes2
     void focus3DSBattleCamera( Point sourceCenter );
     void set3DSBattleFooter( Rect sourceFooter );
     Rect get3DSBattleFooter();
+    void set3DSBattleZoom( float zoom );
+    float get3DSBattleZoom();
+    void set3DSBattleBottomPanel( const uint8_t * pixels, int width, int height );
+    const uint8_t * get3DSBattleBottomPanel( int & width, int & height );
+    void set3DSBattleBottomTouch( Point pos, bool held, bool pressed, bool released );
+    void poll3DSBattleBottomTouch( Point & pos, bool & held, bool & pressed, bool & released );
     Point map3DSBattleTouch( Point bottomPoint );
     Point map3DSBattlePointer( Point viewportPoint );
     const uint8_t * get3DSBattleSnapshot();
@@ -65,6 +73,30 @@ namespace fheroes2
     Point map3DSCastleTouch( Point bottomPoint );
     void set3DSCastleFooter( const uint8_t * pixels, int width, int height, Rect exitRect );
     const uint8_t * get3DSCastleFooter( int & width, int & height );
+    void set3DSCastleTopBanner( const uint8_t * pixels, int width, int height, int x, int y );
+    const uint8_t * get3DSCastleTopBanner( int & width, int & height, int & x, int & y );
+    void set3DSNativeCursor( bool visible, bool onBottom, int x, int y );
+    bool get3DSNativeCursor( bool & onBottom, int & x, int & y );
+    void pushVideo3DSView( Rect roi );
+    void popVideo3DSView();
+    bool is3DSVideoView();
+    Rect get3DSVideoROI();
+    void set3DSVideoSubtitleMask( const uint8_t * mask );
+    const uint8_t * get3DSVideoSubtitleMask();
+    class Scope3DSVideoView final
+    {
+    public:
+        explicit Scope3DSVideoView( const Rect roi )
+        {
+            pushVideo3DSView( roi );
+        }
+        ~Scope3DSVideoView()
+        {
+            popVideo3DSView();
+        }
+        Scope3DSVideoView( const Scope3DSVideoView & ) = delete;
+        Scope3DSVideoView & operator=( const Scope3DSVideoView & ) = delete;
+    };
     class Scope3DSCastleView final
     {
     public:
@@ -102,6 +134,10 @@ namespace fheroes2
     bool is3DSDialogClosable();
     void set3DSDialogClosable( bool enabled );
     void set3DSDialogCancelable( bool enabled );
+    void set3DSDialogStickScrollsText( bool enabled );
+    bool is3DSDialogStickScrollsText();
+    void set3DSDialogCustomNav( bool enabled );
+    bool is3DSDialogCustomNav();
     void set3DSNativeDialogTopOverlay( bool enabled );
     void register3DSDialogROI( Rect logicalWindow );
     Rect get3DSDialogViewport();
@@ -431,6 +467,17 @@ namespace fheroes2
         virtual void update( const Image & image, int32_t offsetX, int32_t offsetY )
         {
             _image = Sprite( image, offsetX, offsetY );
+            _hotspot = { offsetX, offsetY };
+        }
+
+        const Sprite & sprite() const
+        {
+            return _image;
+        }
+
+        Point hotspot() const
+        {
+            return _hotspot;
         }
 
         void setPosition( const int32_t x, const int32_t y )
@@ -471,6 +518,7 @@ namespace fheroes2
 
     protected:
         Sprite _image;
+        Point _hotspot{ 0, 0 };
         void ( *_cursorUpdater )(){ nullptr };
         bool _emulation{ false };
         bool _forceEmulation{ false };

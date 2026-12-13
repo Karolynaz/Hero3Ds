@@ -68,6 +68,81 @@ namespace
         int32_t delayBetweenFramesInMs{ 0 };
         int32_t nextFrameInMs{ 0 };
     };
+
+#if defined( TARGET_NINTENDO_3DS )
+    void update3DSVideoSubtitles( const std::vector<Video::Subtitle> & subtitles, const uint32_t timeMs, std::vector<uint8_t> & maskBuf, std::string & lastText )
+    {
+        std::string combined;
+        for ( const Video::Subtitle & subtitle : subtitles ) {
+            if ( subtitle.needRender( timeMs ) && !subtitle.text().empty() ) {
+                if ( !combined.empty() ) {
+                    combined += '\n';
+                }
+                combined += subtitle.text();
+            }
+        }
+        if ( combined == lastText ) {
+            return;
+        }
+        lastText = combined;
+        if ( combined.empty() ) {
+            fheroes2::set3DSVideoSubtitleMask( nullptr );
+            return;
+        }
+
+        constexpr int32_t maxW = 288;
+        constexpr int32_t maxH = 216;
+        fheroes2::FontType fontType = fheroes2::FontType::normalWhite();
+        if ( fheroes2::isFontAvailable( combined, fheroes2::FontType::largeWhite() )
+             && fheroes2::Text( combined, fheroes2::FontType::largeWhite() ).height( maxW ) <= maxH ) {
+            fontType = fheroes2::FontType::largeWhite();
+        }
+        else if ( fheroes2::Text( combined, fheroes2::FontType::normalWhite() ).height( maxW ) > maxH ) {
+            fontType = fheroes2::FontType::smallWhite();
+        }
+
+        fheroes2::Text text( combined, fontType );
+        const int32_t textH = std::min<int32_t>( maxH, std::max<int32_t>( 1, text.height( maxW ) ) );
+        fheroes2::Image img( maxW, textH );
+        img.reset();
+        text.draw( 0, 0, maxW, img );
+
+        maskBuf.assign( 320 * 240, 0 );
+        const int32_t ox = ( 320 - maxW ) / 2;
+        const int32_t oy = ( 240 - textH ) / 2;
+        const uint8_t * tr = img.transform();
+        for ( int32_t y = 0; y < textH; ++y ) {
+            const int32_t dy = oy + y;
+            if ( dy < 0 || dy >= 240 ) {
+                continue;
+            }
+            for ( int32_t x = 0; x < maxW; ++x ) {
+                if ( tr[static_cast<size_t>( y ) * maxW + x] != 0 ) {
+                    continue;
+                }
+                const int32_t dx = ox + x;
+                if ( dx >= 0 && dx < 320 ) {
+                    maskBuf[static_cast<size_t>( dy ) * 320 + dx] = 1;
+                }
+            }
+        }
+        for ( int32_t y = 0; y < 240; ++y ) {
+            for ( int32_t x = 0; x < 320; ++x ) {
+                if ( maskBuf[static_cast<size_t>( y ) * 320 + x] != 1 ) {
+                    continue;
+                }
+                for ( int32_t ny = std::max<int32_t>( 0, y - 1 ); ny <= std::min<int32_t>( 239, y + 1 ); ++ny ) {
+                    for ( int32_t nx = std::max<int32_t>( 0, x - 1 ); nx <= std::min<int32_t>( 319, x + 1 ); ++nx ) {
+                        if ( maskBuf[static_cast<size_t>( ny ) * 320 + nx] == 0 ) {
+                            maskBuf[static_cast<size_t>( ny ) * 320 + nx] = 2;
+                        }
+                    }
+                }
+            }
+        }
+        fheroes2::set3DSVideoSubtitleMask( maskBuf.data() );
+    }
+#endif
 }
 
 namespace Video
@@ -177,6 +252,11 @@ namespace Video
 
         // Hide mouse cursor.
         const CursorRestorer cursorRestorer( false );
+#if defined( TARGET_NINTENDO_3DS )
+        const fheroes2::Scope3DSVideoView videoScope3DS( videoRoi );
+        std::vector<uint8_t> subtitleMask3DS;
+        std::string lastSubtitleText3DS;
+#endif
 
         display.fill( 0 );
         display.updateNextRenderRoi( { 0, 0, display.width(), display.height() } );
@@ -200,11 +280,15 @@ namespace Video
         }
 
         // Render subtitles on the first frame.
+#if defined( TARGET_NINTENDO_3DS )
+        update3DSVideoSubtitles( subtitles, 0, subtitleMask3DS, lastSubtitleText3DS );
+#else
         for ( const Subtitle & subtitle : subtitles ) {
             if ( subtitle.needRender( 0 ) ) {
                 subtitle.render( display, videoRoi );
             }
         }
+#endif
 
         LocalEvent & le = LocalEvent::Get();
 
@@ -282,11 +366,15 @@ namespace Video
 
                 timePassed += minDelayInMs;
                 // Render subtitles on the prepared frame.
+#if defined( TARGET_NINTENDO_3DS )
+                update3DSVideoSubtitles( subtitles, static_cast<uint32_t>( timePassed ), subtitleMask3DS, lastSubtitleText3DS );
+#else
                 for ( const Subtitle & subtitle : subtitles ) {
                     if ( subtitle.needRender( timePassed ) ) {
                         subtitle.render( display, videoRoi );
                     }
                 }
+#endif
             }
 
             if ( endVideo ) {
@@ -309,6 +397,7 @@ namespace Video
     Subtitle::Subtitle( const fheroes2::TextBase & subtitleText, const uint32_t startTimeMS, const uint32_t durationMS,
                         const fheroes2::Point & position /* = { -1, -1 } */, const int32_t maxWidth /* = fheroes2::Display::DEFAULT_WIDTH */ )
         : _position( position )
+        , _rawText( subtitleText.text() )
         , _startTimeMS( startTimeMS )
     {
         assert( maxWidth > 0 );

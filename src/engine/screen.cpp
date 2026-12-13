@@ -1465,7 +1465,19 @@ namespace fheroes2
     static unsigned battle3DSStandardBaseline = 0;
     static Point battle3DSCamera;
     static Rect battle3DSFooter{ 0, 430, 640, 50 };
+    static float battle3DSZoom = 0.0f;
+    static const uint8_t * battle3DSBottomPanel = nullptr;
+    static int battle3DSBottomW = 0;
+    static int battle3DSBottomH = 0;
+    static Point battle3DSBottomTouchPos{ -1, -1 };
+    static bool battle3DSBottomTouchHeld = false;
+    static bool battle3DSBottomTouchPressed = false;
+    static bool battle3DSBottomTouchReleased = false;
     static Point adventure3DSEdgeScroll;
+    static const uint8_t * adventure3DSOverlayPixels = nullptr;
+    static const uint8_t * adventure3DSOverlayTransform = nullptr;
+    static int adventure3DSOverlayW = 0;
+    static int adventure3DSOverlayH = 0;
     struct Castle3DSState
     {
         bool fullTop{ false };
@@ -1477,6 +1489,18 @@ namespace fheroes2
     static int castle3DSFooterWidth = 0;
     static int castle3DSFooterHeight = 0;
     static Rect castle3DSFooterExitRect;
+    static std::vector<uint8_t> castle3DSBannerPixels;
+    static int castle3DSBannerW = 0;
+    static int castle3DSBannerH = 0;
+    static int castle3DSBannerX = 0;
+    static int castle3DSBannerY = 0;
+    static bool native3DSCursorVisible = false;
+    static bool native3DSCursorOnBottom = false;
+    static int native3DSCursorX = 0;
+    static int native3DSCursorY = 0;
+    static unsigned video3DSDepth = 0;
+    static Rect video3DSROI;
+    static const uint8_t * video3DSSubtitleMask = nullptr;
     static bool last3DSInputTouch = false;
 #if defined( TARGET_NINTENDO_3DS )
     static std::vector<uint8_t> adventure3DSSnapshot;
@@ -1492,7 +1516,7 @@ namespace fheroes2
     }
     bool is3DSAdventureLayout()
     {
-        return !battle3DSActive && adventure3DSLayout && standard3DSLayoutDepth == 0;
+        return !battle3DSActive && adventure3DSLayout && standard3DSLayoutDepth == 0 && video3DSDepth == 0;
     }
     void set3DSAdventureEdgeScroll( const Point direction )
     {
@@ -1501,6 +1525,20 @@ namespace fheroes2
     Point get3DSAdventureEdgeScroll()
     {
         return is3DSAdventureLayout() ? adventure3DSEdgeScroll : Point();
+    }
+    void set3DSAdventureResourceOverlay( const uint8_t * pixels, const uint8_t * transform, const int width, const int height )
+    {
+        adventure3DSOverlayPixels = pixels;
+        adventure3DSOverlayTransform = transform;
+        adventure3DSOverlayW = width;
+        adventure3DSOverlayH = height;
+    }
+    const uint8_t * get3DSAdventureResourceOverlay( int & width, int & height, const uint8_t *& transform )
+    {
+        width = adventure3DSOverlayW;
+        height = adventure3DSOverlayH;
+        transform = adventure3DSOverlayTransform;
+        return adventure3DSOverlayPixels;
     }
     void set3DSLastInputTouch( const bool touch )
     {
@@ -1515,17 +1553,30 @@ namespace fheroes2
         battle3DSActive = true;
         battle3DSStandardBaseline = standard3DSLayoutDepth;
         battle3DSCamera = { 0, 0 };
+        battle3DSZoom = 0.0f;
+        battle3DSBottomTouchPos = { -1, -1 };
+        battle3DSBottomTouchHeld = false;
+        battle3DSBottomTouchPressed = false;
+        battle3DSBottomTouchReleased = false;
     }
     void leaveBattle3DSView()
     {
         battle3DSActive = false;
+        battle3DSZoom = 0.0f;
+        battle3DSBottomPanel = nullptr;
+        battle3DSBottomW = 0;
+        battle3DSBottomH = 0;
+        battle3DSBottomTouchPos = { -1, -1 };
+        battle3DSBottomTouchHeld = false;
+        battle3DSBottomTouchPressed = false;
+        battle3DSBottomTouchReleased = false;
 #if defined( TARGET_NINTENDO_3DS )
         battle3DSSnapshot.clear();
 #endif
     }
     bool is3DSBattleView()
     {
-        return battle3DSActive && standard3DSLayoutDepth == battle3DSStandardBaseline;
+        return battle3DSActive && standard3DSLayoutDepth == battle3DSStandardBaseline && video3DSDepth == 0;
     }
     Point get3DSBattleCamera()
     {
@@ -1549,9 +1600,55 @@ namespace fheroes2
             delta.y = sourceCenter.y - battle3DSCamera.y - 199;
         pan3DSBattleCamera( delta );
     }
+    void set3DSBattleZoom( const float zoom )
+    {
+        battle3DSZoom = std::clamp( zoom, 0.0f, 1.0f );
+    }
+    float get3DSBattleZoom()
+    {
+        return battle3DSZoom;
+    }
+    void set3DSBattleBottomPanel( const uint8_t * pixels, const int width, const int height )
+    {
+        battle3DSBottomPanel = pixels;
+        battle3DSBottomW = width;
+        battle3DSBottomH = height;
+    }
+    const uint8_t * get3DSBattleBottomPanel( int & width, int & height )
+    {
+        width = battle3DSBottomW;
+        height = battle3DSBottomH;
+        return battle3DSBottomPanel;
+    }
+    void set3DSBattleBottomTouch( const Point pos, const bool held, const bool pressed, const bool released )
+    {
+        battle3DSBottomTouchPos = pos;
+        battle3DSBottomTouchHeld = held;
+        if ( pressed )
+            battle3DSBottomTouchPressed = true;
+        if ( released )
+            battle3DSBottomTouchReleased = true;
+    }
+    void poll3DSBattleBottomTouch( Point & pos, bool & held, bool & pressed, bool & released )
+    {
+        pos = battle3DSBottomTouchPos;
+        held = battle3DSBottomTouchHeld;
+        pressed = battle3DSBottomTouchPressed;
+        released = battle3DSBottomTouchReleased;
+        battle3DSBottomTouchPressed = false;
+        battle3DSBottomTouchReleased = false;
+    }
     Point map3DSBattlePointer( const Point viewportPoint )
     {
-        return { battle3DSCamera.x + std::clamp<int32_t>( viewportPoint.x, 0, 399 ), battle3DSCamera.y + std::clamp<int32_t>( viewportPoint.y, 0, 239 ) };
+        int vx = 0;
+        int vy = 0;
+        int vw = 400;
+        int vh = 240;
+        threeDS::computeBattleViewport( battle3DSCamera.x, battle3DSCamera.y, battle3DSFooter.y, battle3DSZoom, vx, vy, vw, vh );
+        const int32_t px = std::clamp<int32_t>( viewportPoint.x, 0, 399 );
+        const int32_t py = std::clamp<int32_t>( viewportPoint.y, 0, 239 );
+        return { std::clamp<int32_t>( vx + ( 2 * px + 1 ) * vw / 800, 0, 639 ),
+                 std::clamp<int32_t>( vy + ( 2 * py + 1 ) * vh / 480, 0, std::max<int32_t>( 0, battle3DSFooter.y - 1 ) ) };
     }
     void set3DSBattleFooter( const Rect sourceFooter )
     {
@@ -1563,24 +1660,9 @@ namespace fheroes2
     {
         return battle3DSFooter;
     }
-    Point map3DSBattleTouch( const Point bottomPoint )
+    Point map3DSBattleTouch( const Point )
     {
-        if ( !is3DSBattleView() || bottomPoint.x < 0 || bottomPoint.x >= 320 || bottomPoint.y < 0 || bottomPoint.y >= 240 )
-            return { -1, -1 };
-        const int footerH = std::clamp<int>( battle3DSFooter.height, 1, 120 );
-        const int splitY = 240 - footerH;
-        if ( bottomPoint.y < splitY && splitY > 0 && battle3DSFooter.y > 0 ) {
-            return { std::clamp<int>( bottomPoint.x * 640 / 320, 0, 639 ),
-                     std::clamp<int>( bottomPoint.y * battle3DSFooter.y / splitY, 0, battle3DSFooter.y - 1 ) };
-        }
-        const int rowY = battle3DSFooter.y + std::clamp<int>( bottomPoint.y - splitY, 0, footerH - 1 );
-        if ( bottomPoint.x < 46 ) {
-            return { bottomPoint.x, rowY };
-        }
-        if ( bottomPoint.x >= 274 ) {
-            return { 594 + ( bottomPoint.x - 274 ), rowY };
-        }
-        return { 206 + ( bottomPoint.x - 46 ), rowY };
+        return { -1, -1 };
     }
     const uint8_t * get3DSBattleSnapshot()
     {
@@ -1607,6 +1689,11 @@ namespace fheroes2
             castle3DSFooterWidth = 0;
             castle3DSFooterHeight = 0;
             castle3DSFooterExitRect = {};
+            castle3DSBannerPixels.clear();
+            castle3DSBannerW = 0;
+            castle3DSBannerH = 0;
+            castle3DSBannerX = 0;
+            castle3DSBannerY = 0;
         }
     }
     void set3DSCastleFooter( const uint8_t * pixels, const int width, const int height, const Rect exitRect )
@@ -1629,19 +1716,86 @@ namespace fheroes2
         height = castle3DSFooterHeight;
         return castle3DSFooterPixels.empty() ? nullptr : castle3DSFooterPixels.data();
     }
+    void set3DSCastleTopBanner( const uint8_t * pixels, const int width, const int height, const int x, const int y )
+    {
+        if ( !pixels || width <= 0 || height <= 0 ) {
+            castle3DSBannerPixels.clear();
+            castle3DSBannerW = 0;
+            castle3DSBannerH = 0;
+            return;
+        }
+        castle3DSBannerW = width;
+        castle3DSBannerH = height;
+        castle3DSBannerX = x;
+        castle3DSBannerY = y;
+        castle3DSBannerPixels.assign( pixels, pixels + static_cast<size_t>( width ) * height );
+    }
+    const uint8_t * get3DSCastleTopBanner( int & width, int & height, int & x, int & y )
+    {
+        width = castle3DSBannerW;
+        height = castle3DSBannerH;
+        x = castle3DSBannerX;
+        y = castle3DSBannerY;
+        return castle3DSBannerPixels.empty() ? nullptr : castle3DSBannerPixels.data();
+    }
+    void set3DSNativeCursor( const bool visible, const bool onBottom, const int x, const int y )
+    {
+        native3DSCursorVisible = visible;
+        native3DSCursorOnBottom = onBottom;
+        native3DSCursorX = x;
+        native3DSCursorY = y;
+    }
+    bool get3DSNativeCursor( bool & onBottom, int & x, int & y )
+    {
+        onBottom = native3DSCursorOnBottom;
+        x = native3DSCursorX;
+        y = native3DSCursorY;
+        return native3DSCursorVisible;
+    }
+    void pushVideo3DSView( const Rect roi )
+    {
+        ++video3DSDepth;
+        video3DSROI = roi;
+        video3DSSubtitleMask = nullptr;
+    }
+    void popVideo3DSView()
+    {
+        assert( video3DSDepth > 0 );
+        --video3DSDepth;
+        if ( video3DSDepth == 0 ) {
+            video3DSROI = {};
+            video3DSSubtitleMask = nullptr;
+        }
+    }
+    bool is3DSVideoView()
+    {
+        return video3DSDepth > 0;
+    }
+    Rect get3DSVideoROI()
+    {
+        return video3DSROI;
+    }
+    void set3DSVideoSubtitleMask( const uint8_t * mask )
+    {
+        video3DSSubtitleMask = mask;
+    }
+    const uint8_t * get3DSVideoSubtitleMask()
+    {
+        return video3DSSubtitleMask;
+    }
     bool is3DSCastleView()
     {
-        return !castle3DSStack.empty() && !castle3DSStack.back().fullTop && !castle3DSStack.back().nativeDual && !battle3DSActive
+        return !castle3DSStack.empty() && !castle3DSStack.back().fullTop && !castle3DSStack.back().nativeDual && !battle3DSActive && video3DSDepth == 0
                && standard3DSLayoutDepth == castle3DSStack.back().baseline;
     }
     bool is3DSCastleSubView()
     {
-        return !castle3DSStack.empty() && castle3DSStack.back().fullTop && !castle3DSStack.back().nativeDual && !battle3DSActive
+        return !castle3DSStack.empty() && castle3DSStack.back().fullTop && !castle3DSStack.back().nativeDual && !battle3DSActive && video3DSDepth == 0
                && standard3DSLayoutDepth == castle3DSStack.back().baseline;
     }
     bool is3DSCastleNativeDual()
     {
-        return !castle3DSStack.empty() && castle3DSStack.back().nativeDual && !battle3DSActive
+        return !castle3DSStack.empty() && castle3DSStack.back().nativeDual && !battle3DSActive && video3DSDepth == 0
                && standard3DSLayoutDepth == castle3DSStack.back().baseline;
     }
     Point map3DSCastleTopPointer( const Point viewportPoint )
@@ -1699,12 +1853,14 @@ namespace fheroes2
         std::optional<bool> closable;
         Rect registeredROI;
         bool hasRegisteredROI{ false };
+        bool stickScrollsText{ false };
+        bool customNav{ false };
     };
     static std::vector<NativeDialogFrame> nativeDialogFrames;
     static size_t nextNativeDialogScopeId = 1;
     bool is3DSNativeDialog()
     {
-        return !nativeDialogFrames.empty() && nativeDialogFrames.back().enabled && !is3DSBattleView();
+        return !nativeDialogFrames.empty() && nativeDialogFrames.back().enabled && !is3DSBattleView() && video3DSDepth == 0;
     }
     bool is3DSDialogExplicitLayout()
     {
@@ -1734,6 +1890,24 @@ namespace fheroes2
     void set3DSDialogCancelable( const bool enabled )
     {
         set3DSDialogClosable( enabled );
+    }
+    void set3DSDialogStickScrollsText( const bool enabled )
+    {
+        if ( is3DSNativeDialog() )
+            nativeDialogFrames.back().stickScrollsText = enabled;
+    }
+    bool is3DSDialogStickScrollsText()
+    {
+        return is3DSNativeDialog() && nativeDialogFrames.back().stickScrollsText;
+    }
+    void set3DSDialogCustomNav( const bool enabled )
+    {
+        if ( is3DSNativeDialog() )
+            nativeDialogFrames.back().customNav = enabled;
+    }
+    bool is3DSDialogCustomNav()
+    {
+        return is3DSNativeDialog() && nativeDialogFrames.back().customNav;
     }
     Rect get3DSDialogViewport()
     {
@@ -1927,9 +2101,18 @@ namespace fheroes2
             frame.frozenTop.resize( 400 * 240, 0 );
             const auto * previousTop = get3DSDialogFrozenTop();
             const bool nativeBattle = is3DSBattleView();
-            if ( nativeBattle )
-                threeDS::copyBattleTopIndexed( display.image(), display.width(), display.height(), battle3DSFooter.y, frame.frozenTop.data(), battle3DSCamera.x,
-                                               battle3DSCamera.y );
+            if ( nativeBattle ) {
+                int vx = 0;
+                int vy = 0;
+                int vw = 400;
+                int vh = 240;
+                threeDS::computeBattleViewport( battle3DSCamera.x, battle3DSCamera.y, battle3DSFooter.y, battle3DSZoom, vx, vy, vw, vh );
+                if ( vw == 400 && vh == 240 )
+                    threeDS::copyBattleTopIndexed( display.image(), display.width(), display.height(), battle3DSFooter.y, frame.frozenTop.data(), vx, vy );
+                else
+                    threeDS::copyScaledIndexed( display.image(), display.width(), display.height(), vx, vy, vw,
+                                                std::min( vh, std::max( 1, battle3DSFooter.y - vy ) ), frame.frozenTop.data() );
+            }
             else if ( wasCastleView )
                 threeDS::copyScaledIndexed( display.image(), display.width(), display.height(), 0, 0, 640, 256, frame.frozenTop.data() );
             else if ( wasCastleSubView )
@@ -2061,7 +2244,10 @@ namespace fheroes2
         int32_t maxCursorBottomY = height();
         int32_t maxCursorRightX = width();
 #if defined( TARGET_NINTENDO_3DS )
-        if ( is3DSNativeDialog() ) {
+        if ( is3DSVideoView() || is3DSBattleView() || is3DSCastleView() || is3DSCastleSubView() || is3DSCastleNativeDual() ) {
+            drawSoftwareCursor = false;
+        }
+        else if ( is3DSNativeDialog() ) {
             if ( !get3DSDialogButtons().empty() || is3DSDialogExplicitLayout() || was3DSLastInputTouch() || !( hidKeysHeld() & KEY_L ) ) {
                 if ( !get3DSDialogButtons().empty() || is3DSDialogExplicitLayout() || was3DSLastInputTouch() ) {
                     drawSoftwareCursor = false;
@@ -2071,15 +2257,6 @@ namespace fheroes2
         else if ( is3DSAdventureLayout() ) {
             maxCursorBottomY = 240;
             maxCursorRightX = 400;
-        }
-        else if ( is3DSBattleView() ) {
-            maxCursorBottomY = get3DSBattleFooter().y;
-        }
-        else if ( is3DSCastleView() ) {
-            maxCursorBottomY = 256;
-        }
-        else if ( is3DSCastleNativeDual() ) {
-            drawSoftwareCursor = false;
         }
 #endif
         if ( drawSoftwareCursor && _cursor->isVisible() && _cursor->isSoftwareEmulation() && !_cursor->_image.empty() ) {

@@ -67,14 +67,14 @@ Interface::AdventureMap::AdventureMap()
 
 void Interface::AdventureMap::reset()
 {
-    const fheroes2::Display & display = fheroes2::Display::instance();
-
     Settings & conf = Settings::Get();
     _isCurrentInterfaceEvil = conf.isEvilInterfaceEnabled();
 #if defined( TARGET_NINTENDO_3DS )
     conf.setHideInterface( false );
-#endif
+#else
+    const fheroes2::Display & display = fheroes2::Display::instance();
     const bool isHideInterface = conf.isHideInterfaceEnabled();
+#endif
 
 #if defined( TARGET_NINTENDO_3DS )
     // Widgets use native screen pixels on the shared 640 x 480 canvas.
@@ -132,7 +132,7 @@ void Interface::AdventureMap::reset()
     const fheroes2::Rect prevRoi = _gameArea.GetROI();
 
 #if defined( TARGET_NINTENDO_3DS )
-    _gameArea.SetAreaPosition( 8, 24, 384, 208 );
+    _gameArea.SetAreaPosition( 0, 0, 400, 240 );
 #else
     _gameArea.generate( { display.width(), display.height() }, isHideInterface );
 #endif
@@ -224,10 +224,10 @@ void Interface::AdventureMap::redraw( const uint32_t force )
     }
 
 #if defined( TARGET_NINTENDO_3DS )
-    // A compact resource strip leaves the native map view unobstructed.
+    // Semi-transparent black overlay strip across the top of the full 400x240 adventure map.
     if ( world.CountDay() != 0 ) {
-        auto & display = fheroes2::Display::instance();
-        fheroes2::Fill( display, 8, 2, 384, 20, fheroes2::GetColorId( 0x51, 0x31, 0x18 ) );
+        static fheroes2::Image resourceOverlay( 400, 18 );
+        resourceOverlay.reset();
         const auto & funds = world.GetKingdom( conf.CurrentColor() ).GetFunds();
         const int resources[] = { Resource::WOOD, Resource::MERCURY, Resource::ORE, Resource::SULFUR, Resource::CRYSTAL, Resource::GEMS, Resource::GOLD };
         static const std::vector<fheroes2::Image> icons = []() {
@@ -241,11 +241,15 @@ void Interface::AdventureMap::redraw( const uint32_t force )
             return result;
         }();
         for ( size_t i = 0; i < 7; ++i ) {
-            const int32_t x = 10 + static_cast<int32_t>( i ) * 54;
-            fheroes2::Blit( icons[i], display, x, 4 );
+            const int32_t x = 6 + static_cast<int32_t>( i ) * 56;
+            fheroes2::Blit( icons[i], resourceOverlay, x, 2 );
             fheroes2::Text text( fheroes2::abbreviateNumber( funds.Get( resources[i] ) ), fheroes2::FontType::smallWhite() );
-            text.draw( x + 16, 7, display );
+            text.draw( x + 16, 5, resourceOverlay );
         }
+        fheroes2::set3DSAdventureResourceOverlay( resourceOverlay.image(), resourceOverlay.transform(), resourceOverlay.width(), resourceOverlay.height() );
+    }
+    else {
+        fheroes2::set3DSAdventureResourceOverlay( nullptr, nullptr, 0, 0 );
     }
 #endif
     _redraw = 0;

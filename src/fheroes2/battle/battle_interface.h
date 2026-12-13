@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -271,6 +272,10 @@ namespace Battle
 
         // Pass window area which might include frame decorations.
         static bool isRenderingInsideBattlefieldWindow( const fheroes2::Rect & battlefieldWindow );
+
+#if defined( TARGET_NINTENDO_3DS )
+        friend class Interface;
+#endif
 
     private:
         using UnitPos = std::pair<const Unit *, fheroes2::Rect>;
@@ -541,6 +546,24 @@ namespace Battle
         bool _native3DSBattleView{ false };
         bool _follow3DSBattleMovement{ false };
         void _focus3DSAction( const fheroes2::Point & position ) const;
+
+        fheroes2::Image _battleBottomPanel;
+        int32_t _battleLogScroll{ 0 };
+        int32_t _battleLogMaxScroll{ 0 };
+        size_t _lastBattleLogCount{ 0 };
+        int _pressedBattleBtn{ -1 };
+        int _pressedBattleTurnSlot{ -1 };
+        bool _battleLogDragging{ false };
+        int32_t _battleLogDragY{ 0 };
+        fheroes2::Rect _battleLogBoxRect;
+        fheroes2::Rect _battleLogUpRect;
+        fheroes2::Rect _battleLogDownRect;
+        std::array<std::pair<const Unit *, fheroes2::Rect>, 8> _battleTurnOrderSlots{};
+        std::array<fheroes2::Rect, 6> _battleActionRects{};
+        std::array<bool, 6> _battleActionEnabled{};
+
+        void _redraw3DSBattleBottomPanel( const std::string & statusMsg );
+        void _handle3DSBattleBottomTouch( const Unit & unit, Actions & actions, bool & needRedraw );
 #endif
         const Unit * _movingUnit{ nullptr };
         const Unit * _flyingUnit{ nullptr };
