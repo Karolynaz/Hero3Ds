@@ -94,7 +94,7 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
 #if defined( TARGET_NINTENDO_3DS )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
-        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
         const fheroes2::Scope3DSNativeDialog nativeScope( true );
         fheroes2::set3DSDialogDimBackground( false );
         fheroes2::set3DSDialogCancelable( true );
@@ -734,7 +734,7 @@ int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeM
 
 #if defined( TARGET_NINTENDO_3DS )
     {
-        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
         const fheroes2::Scope3DSNativeDialog nativeScope( true );
         fheroes2::set3DSDialogDimBackground( false );
         fheroes2::set3DSDialogCancelable( true );

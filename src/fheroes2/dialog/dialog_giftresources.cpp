@@ -246,7 +246,7 @@ int Dialog::MakeGiftResource( Kingdom & kingdom )
 
 #if defined( TARGET_NINTENDO_3DS )
     {
-        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
         const fheroes2::Scope3DSNativeDialog nativeScope( true );
         fheroes2::set3DSDialogDimBackground( false );
         fheroes2::set3DSDialogCancelable( true );

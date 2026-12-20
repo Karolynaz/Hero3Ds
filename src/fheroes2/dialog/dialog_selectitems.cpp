@@ -32,6 +32,7 @@
 #include <numeric>
 #include <utility>
 
+#include "army.h"
 #include "army_troop.h"
 #include "castle.h"
 #include "color.h"
@@ -88,7 +89,7 @@ namespace
             return -1;
         }
         fheroes2::Display & display = fheroes2::Display::instance();
-        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
         const fheroes2::Scope3DSNativeDialog nativeScope( true );
         fheroes2::set3DSDialogDimBackground( false );
         fheroes2::set3DSDialogCancelable( true );
@@ -1125,7 +1126,7 @@ int32_t Dialog::selectKingdomCastle( const Kingdom & kingdom, const bool notOccu
                 hTxt.draw( area.x + 96, area.y + 58, display );
                 const Army & army = c->GetArmy();
                 int32_t y = area.y + 84;
-                for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+                for ( size_t s = 0; s < Army::maximumTroopCount; ++s ) {
                     const Troop * tr = army.GetTroop( s );
                     if ( tr && tr->isValid() ) {
                         const fheroes2::Text tTxt( std::to_string( tr->GetCount() ) + " " + tr->GetName(), fheroes2::FontType::smallWhite() );

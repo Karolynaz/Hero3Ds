@@ -322,7 +322,7 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
             }
         }
 
-        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
         const fheroes2::Scope3DSNativeDialog nativeScope( true );
         fheroes2::set3DSDialogDimBackground( false );
         fheroes2::set3DSDialogCancelable( true );
@@ -430,7 +430,7 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
             }
 
             fheroes2::DrawRect( display, { card.x + 6, card.y + 63, card.width - 12, 1 }, colorBronze );
-            for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+            for ( size_t s = 0; s < Army::maximumTroopCount; ++s ) {
                 const Troop * tr = army.GetTroop( s );
                 std::string line;
                 if ( tr && tr->isValid() ) {
@@ -582,8 +582,8 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
                 int slotFocus = 0;
                 while ( true ) {
                     std::vector<std::string> slotLabels;
-                    slotLabels.reserve( ARMYMAXTROOPS );
-                    for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+                    slotLabels.reserve( Army::maximumTroopCount );
+                    for ( size_t s = 0; s < Army::maximumTroopCount; ++s ) {
                         const Troop * tr = army.GetTroop( s );
                         std::string lbl = std::string( _( "Slot " ) ) + std::to_string( s + 1 ) + ": ";
                         if ( tr && tr->isValid() ) {
