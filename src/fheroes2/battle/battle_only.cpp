@@ -486,8 +486,11 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
         const auto drawBottom = [&]( const std::vector<MenuEntry> & items ) {
             fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, activeSide == 0 ? _( "Attacker Setup" ) : _( "Defender Setup" ) );
 
-            btnTabAtt.drawOnState( activeSide == 0 );
-            btnTabDef.drawOnState( activeSide == 1 );
+            fheroes2::set3DSDialogFocus( activeSide == 0 ? &btnTabAtt : &btnTabDef );
+            btnTabAtt.release();
+            btnTabDef.release();
+            btnTabAtt.draw();
+            btnTabDef.draw();
 
             const int32_t maxScrollIdx = std::max<int32_t>( 0, static_cast<int32_t>( items.size() ) - visibleRows );
             sel = std::clamp<int32_t>( sel, 0, std::max<int32_t>( 0, static_cast<int32_t>( items.size() ) - 1 ) );

@@ -284,6 +284,7 @@ int Dialog::MakeGiftResource( Kingdom & kingdom )
 
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Send Gift" ), { 20, 240 + 194, 134, 28 } );
         fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 166, 240 + 194, 134, 28 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         const auto drawResRowTop = [&]( const int32_t y, const std::string & title, const Funds & f ) {
             const fheroes2::Text t( title, fheroes2::FontType::smallYellow() );

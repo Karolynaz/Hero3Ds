@@ -160,8 +160,10 @@ int Dialog::SelectSkillFromArena()
 
         const auto drawBottom = [&]() {
             fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Choose Skill (+2)" ) );
+            fheroes2::set3DSDialogFocus( &btns[sel] );
             for ( int i = 0; i < 3; ++i ) {
-                btns[i].drawOnState( sel == i );
+                btns[i].release();
+                btns[i].draw();
             }
             btnOk.draw();
         };

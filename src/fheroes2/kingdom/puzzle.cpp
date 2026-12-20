@@ -383,8 +383,21 @@ namespace
             hint.draw( 24, 240 + 96, 272, display );
 
             btnZoom = fheroes2::make3DSButton( panMode ? _( "View: Fit Full Map" ) : _( "View: 1:1 Pan" ), { 44, 240 + 136, 232, 30 } );
-            btnZoom.drawOnState( pressedBtn == 0 );
-            btnExit.drawOnState( pressedBtn == 1 );
+            fheroes2::set3DSDialogFocus( nullptr );
+            if ( pressedBtn == 0 ) {
+                btnZoom.press();
+            }
+            else {
+                btnZoom.release();
+            }
+            btnZoom.draw();
+            if ( pressedBtn == 1 ) {
+                btnExit.press();
+            }
+            else {
+                btnExit.release();
+            }
+            btnExit.draw();
         };
 
         buildComposite( IS_DEVEL() ? 0 : 250 );

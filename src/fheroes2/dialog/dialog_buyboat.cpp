@@ -71,6 +71,7 @@ int Dialog::BuyBoat( bool enable )
         fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Confirm" ) );
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Build Ship" ), { 36, 240 + 78, 248, 40 } );
         fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 36, 240 + 136, 248, 40 } );
+        fheroes2::set3DSDialogFocus( nullptr );
         if ( !enable ) {
             btnOk.disable();
         }

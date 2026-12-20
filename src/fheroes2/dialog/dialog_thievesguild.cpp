@@ -313,6 +313,7 @@ void Dialog::ThievesGuild( const bool oracle )
         bool pressedExit = false;
 
         fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 96, 240 + 194, 128, 28 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         const auto ensureVisible = [&]() {
             if ( sel < scrollIdx ) {
@@ -438,10 +439,10 @@ void Dialog::ThievesGuild( const bool oracle )
                                 hName.draw( card.x + 44, card.y + 29, display );
                             }
                             else {
-                                const std::string stats = "A:" + std::to_string( hero->GetAttack() ) + " D:" + std::to_string( hero->GetDefense() )
-                                                          + "\nP:" + std::to_string( hero->GetPower() ) + " K:" + std::to_string( hero->GetKnowledge() );
-                                const fheroes2::Text sTxt( stats, fheroes2::FontType::smallWhite() );
-                                sTxt.draw( card.x + 46, card.y + 23, display );
+                                const std::string stats1 = "A:" + std::to_string( hero->GetAttack() ) + "  D:" + std::to_string( hero->GetDefense() );
+                                const std::string stats2 = "P:" + std::to_string( hero->GetPower() ) + "  K:" + std::to_string( hero->GetKnowledge() );
+                                fheroes2::Text( stats1, fheroes2::FontType::smallWhite() ).draw( card.x + 46, card.y + 23, display );
+                                fheroes2::Text( stats2, fheroes2::FontType::smallWhite() ).draw( card.x + 46, card.y + 37, display );
                             }
                         }
                     }
@@ -506,7 +507,13 @@ void Dialog::ThievesGuild( const bool oracle )
             if ( maxScrollIdx > 0 ) {
                 fheroes2::draw3DSScrollbar( display, { 294, listY, 10, listH }, scrollIdx, maxScrollIdx, visibleRows, static_cast<int32_t>( categories.size() ) );
             }
-            btnExit.drawOnState( pressedExit );
+            if ( pressedExit ) {
+                btnExit.press();
+            }
+            else {
+                btnExit.release();
+            }
+            btnExit.draw();
         };
 
         ensureVisible();

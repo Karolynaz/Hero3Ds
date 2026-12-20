@@ -396,12 +396,13 @@ namespace
             const bool canSwitch = Game::isSuccessionWarsCampaignPresent();
             fheroes2::ButtonSprite btnSwitch = fheroes2::make3DSButton( isCampaign ? _( "Standard" ) : _( "Campaign" ), { 16, 240 + 194, 138, 28 } );
             fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 166, 240 + 194, 138, 28 } );
+            fheroes2::set3DSDialogFocus( nullptr );
             if ( !canSwitch ) {
                 btnSwitch.disable();
             }
 
             uint32_t animFrame = 0;
-            const fheroes2::Rect spotAnimArea{ 294, 42, 82, 80 };
+            const fheroes2::Rect spotAnimArea{ 276, 42, 100, 80 };
 
             const auto ensureVisible = [&]() {
                 if ( sel < scrollIdx ) {
@@ -451,15 +452,15 @@ namespace
 
                 const fheroes2::HighscoreData & cur = scores[static_cast<size_t>( sel )];
                 const fheroes2::SupportedLanguage lang = fheroes2::getLanguageFromAbbreviation( cur.languageAbbreviation );
-                fheroes2::Text rankPlayer( "#" + std::to_string( sel + 1 ) + "  " + cur.playerName, fheroes2::FontType::normalYellow(), lang );
-                if ( rankPlayer.width() > 266 ) {
-                    rankPlayer.fitToOneRow( 266 );
+                fheroes2::Text rankPlayer( std::to_string( sel + 1 ) + ".  " + cur.playerName, fheroes2::FontType::normalYellow(), lang );
+                if ( rankPlayer.width() > 248 ) {
+                    rankPlayer.fitToOneRow( 248 );
                 }
                 rankPlayer.draw( spot.x + 10, spot.y + 10, display );
 
                 fheroes2::Text scenTxt( cur.scenarioName, fheroes2::FontType::normalWhite(), lang );
-                if ( scenTxt.width() > 266 ) {
-                    scenTxt.fitToOneRow( 266 );
+                if ( scenTxt.width() > 248 ) {
+                    scenTxt.fitToOneRow( 248 );
                 }
                 scenTxt.draw( spot.x + 10, spot.y + 34, display );
 
@@ -484,7 +485,7 @@ namespace
                         fheroes2::DrawRect( display, r, colorGold );
                     }
                     const fheroes2::FontType fnt = ( idx == sel || idx == selectedEntryIndex ) ? fheroes2::FontType::smallYellow() : fheroes2::FontType::smallWhite();
-                    fheroes2::Text c1( "#" + std::to_string( idx + 1 ), fnt );
+                    fheroes2::Text c1( std::to_string( idx + 1 ) + ".", fnt );
                     c1.draw( r.x + 6, r.y + 4, display );
                     fheroes2::Text c2( d.playerName, fnt, dLang );
                     if ( c2.width() > 96 ) {
@@ -522,7 +523,7 @@ namespace
                         fheroes2::DrawRect( display, rowRect, colorGold );
                     }
                     const fheroes2::FontType fnt = ( isSel || idx == selectedEntryIndex ) ? fheroes2::FontType::normalYellow() : fheroes2::FontType::normalWhite();
-                    fheroes2::Text leftTxt( "#" + std::to_string( idx + 1 ) + "  " + d.playerName, fnt, dLang );
+                    fheroes2::Text leftTxt( std::to_string( idx + 1 ) + ".  " + d.playerName, fnt, dLang );
                     const fheroes2::Text rightTxt( std::to_string( d.rating ), fnt );
                     const int32_t maxLeftW = listW - rightTxt.width() - 20;
                     if ( leftTxt.width() > maxLeftW && maxLeftW > 20 ) {

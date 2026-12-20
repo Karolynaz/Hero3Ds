@@ -118,6 +118,7 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
         fheroes2::ButtonSprite btnMax = fheroes2::make3DSButton( _( "Max" ), { 214, 240 + 96, 90, 28 } );
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 24, 240 + 192, 128, 30 } );
         fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 168, 240 + 192, 128, 30 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         const fheroes2::Rect sliderRect{ 20, 240 + 142, 280, 22 };
 
@@ -756,6 +757,7 @@ int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeM
         fheroes2::ButtonSprite btnMax = fheroes2::make3DSButton( _( "Max" ), { 214, 240 + 82, 90, 28 } );
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 24, 240 + 192, 128, 30 } );
         fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 168, 240 + 192, 128, 30 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         std::vector<fheroes2::ButtonSprite> fastButtons;
         if ( freeSlots > 1 ) {
@@ -815,7 +817,13 @@ int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeM
                 const fheroes2::Text fsTxt( _( "Fast split evenly into:" ), fheroes2::FontType::smallYellow() );
                 fsTxt.draw( ( 320 - fsTxt.width() ) / 2, 240 + 124, display );
                 for ( size_t i = 0; i < fastButtons.size(); ++i ) {
-                    fastButtons[i].drawOnState( fastSplitStacks == static_cast<int32_t>( i + 2 ) );
+                    if ( fastSplitStacks == static_cast<int32_t>( i + 2 ) ) {
+                        fastButtons[i].press();
+                    }
+                    else {
+                        fastButtons[i].release();
+                    }
+                    fastButtons[i].draw();
                 }
             }
             btnOk.draw();

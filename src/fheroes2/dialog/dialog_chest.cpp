@@ -108,8 +108,11 @@ bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & me
 
         const auto drawBottom = [&]() {
             fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Choose Reward" ) );
-            btnGold.drawOnState( sel == 0 );
-            btnExp.drawOnState( sel == 1 );
+            fheroes2::set3DSDialogFocus( sel == 0 ? &btnGold : &btnExp );
+            btnGold.release();
+            btnExp.release();
+            btnGold.draw();
+            btnExp.draw();
             const fheroes2::Text hint( _( "Pad: Switch  A: Confirm" ), fheroes2::FontType::smallWhite() );
             hint.draw( ( 320 - hint.width() ) / 2, 240 + 198, display );
         };

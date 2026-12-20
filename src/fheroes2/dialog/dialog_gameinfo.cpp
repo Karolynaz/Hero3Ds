@@ -118,6 +118,7 @@ void Dialog::GameInfo()
         const bool hasNotes = !mapInfo.creatorNotes.empty();
         fheroes2::ButtonSprite btnAbout = fheroes2::make3DSButton( _( "About" ), { 16, 240 + 194, 138, 28 } );
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), hasNotes ? fheroes2::Rect{ 166, 240 + 194, 138, 28 } : fheroes2::Rect{ 96, 240 + 194, 128, 28 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         std::string fullBody;
         if ( !mapInfo.description.empty() ) {

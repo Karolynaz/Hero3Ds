@@ -115,6 +115,7 @@ namespace
 
         fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 20, 240 + 194, 134, 28 } );
         fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 166, 240 + 194, 134, 28 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         const auto ensureVisible = [&]() {
             if ( sel < scrollIdx ) {
@@ -1644,9 +1645,12 @@ int Dialog::selectHeroes( const int32_t heroId /* = Heroes::UNKNOWN */ )
                 const Heroes * h = world.GetHeroes( hid );
                 if ( h ) {
                     fheroes2::Text( Race::String( h->GetRace() ), fheroes2::FontType::smallWhite() ).draw( area.x + 138, area.y + 46, display );
-                    const std::string stats = std::string( _( "A:" ) ) + std::to_string( h->GetAttack() ) + "  " + _( "D:" ) + std::to_string( h->GetDefense() )
-                                              + "\n" + _( "P:" ) + std::to_string( h->GetPower() ) + "  " + _( "K:" ) + std::to_string( h->GetKnowledge() );
-                    fheroes2::Text( stats, fheroes2::FontType::normalWhite() ).draw( area.x + 138, area.y + 72, display );
+                    fheroes2::Text( std::string( _( "Attack: " ) ) + std::to_string( h->GetAttack() ) + "   " + _( "Defense: " ) + std::to_string( h->GetDefense() ),
+                                    fheroes2::FontType::normalWhite() )
+                        .draw( area.x + 138, area.y + 72, display );
+                    fheroes2::Text( std::string( _( "Power: " ) ) + std::to_string( h->GetPower() ) + "   " + _( "Knowledge: " ) + std::to_string( h->GetKnowledge() ),
+                                    fheroes2::FontType::normalWhite() )
+                        .draw( area.x + 138, area.y + 94, display );
                 }
             } );
         return ( pick >= 0 ) ? heroes[static_cast<size_t>( pick )] : Heroes::UNKNOWN;

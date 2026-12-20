@@ -714,6 +714,7 @@ void ViewWorld::ViewWorldWindow( const PlayerColor color, const ViewWorldMode mo
         fheroes2::ButtonSprite btnZoomOut = fheroes2::make3DSButton( _( "Zoom Out" ), { 170, 240 + 92, 136, 28 } );
         fheroes2::ButtonSprite btnCenter = fheroes2::make3DSButton( _( "Center" ), { 170, 240 + 126, 136, 28 } );
         fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 170, 240 + 160, 136, 28 } );
+        fheroes2::set3DSDialogFocus( nullptr );
 
         const auto drawZoomLabel = [&]() {
             zoomTextBg.restore();
