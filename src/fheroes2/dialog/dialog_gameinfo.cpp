@@ -55,6 +55,7 @@
 #include <cstdlib>
 
 #include "color.h"
+#include "game_string.h"
 #include "race.h"
 #include "timing.h"
 #include "ui_3ds.h"
@@ -125,11 +126,15 @@ void Dialog::GameInfo()
         }
         fullBody += _( "Victory Conditions" );
         fullBody += ": ";
-        fullBody += GameOver::GetActualDescription( mapInfo.ConditionWins(), mapLanguage );
+        for ( const auto & ls : GameOver::GetActualDescription( mapInfo.ConditionWins(), mapLanguage ) ) {
+            fullBody += ls.text;
+        }
         fullBody += "\n\n";
         fullBody += _( "Loss Conditions" );
         fullBody += ": ";
-        fullBody += GameOver::GetActualDescription( mapInfo.ConditionLoss(), mapLanguage );
+        for ( const auto & ls : GameOver::GetActualDescription( mapInfo.ConditionLoss(), mapLanguage ) ) {
+            fullBody += ls.text;
+        }
 
         const fheroes2::Rect textRoi{ 20, 62, 348, 158 };
         fheroes2::Text bodyText( fullBody, fheroes2::FontType::smallWhite(), mapLanguage );

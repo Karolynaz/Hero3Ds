@@ -65,6 +65,7 @@
 #define MapEvent CtrSvcMapEvent
 #include <3ds.h>
 #undef MapEvent
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
