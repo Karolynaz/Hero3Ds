@@ -68,7 +68,10 @@
 #include "ui_window.h"
 #include "world.h"
 #if defined( TARGET_NINTENDO_3DS )
+// libctru/3ds/svc.h declares typedef enum MapEvent which clashes with fheroes2's struct MapEvent.
+#define MapEvent CtrSvcMapEvent
 #include <3ds.h>
+#undef MapEvent
 #include <array>
 #include <cmath>
 #include <cstdlib>
