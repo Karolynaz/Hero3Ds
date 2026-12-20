@@ -364,7 +364,6 @@ namespace
 
 #if defined( TARGET_NINTENDO_3DS )
         {
-#if defined( TARGET_NINTENDO_3DS )
             (void)isDefaultScreenSize;
             (void)isInternalUpdate;
 
