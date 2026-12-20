@@ -408,7 +408,7 @@ namespace fheroes2
         auto & display = Display::instance();
         const Rect infoRoi{ 28, 54, 336, 152 };
         std::string activeInfo;
-        Text infoText( FontType::normalWhite() );
+        Text infoText( {}, FontType::normalWhite() );
         int32_t infoTotalH = 0;
         int32_t maximumInfoScroll = 0;
         double infoScroll = 0.0;

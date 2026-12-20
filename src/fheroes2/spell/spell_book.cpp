@@ -307,7 +307,7 @@ Spell SpellBook::Open( const HeroBase & hero, const Filter displayableSpells, co
         int32_t totalGridH = 0;
         int32_t descTotalH = 0;
         int32_t maxDescScroll = 0;
-        fheroes2::Text descText( fheroes2::FontType::normalWhite() );
+        fheroes2::Text descText( {}, fheroes2::FontType::normalWhite() );
 
         const auto truncateToWidth = []( const std::string & src, const fheroes2::FontType font, const int32_t maxW ) -> std::string {
             if ( fheroes2::Text( src, font ).width() <= maxW ) {
