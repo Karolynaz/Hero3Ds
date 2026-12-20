@@ -20,6 +20,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,7 +39,8 @@ namespace fheroes2
     ButtonSprite make3DSButton( const std::string & label, const Rect & area );
     void drawFittedSprite3DS( const Image & src, Image & dst, const Rect & area );
     int show3DSMenu( const std::string & title, const std::vector<std::string> & labels, const std::vector<bool> & enabled = {}, bool cancel = true,
-                     const std::string & information = {}, int initialSelection = 0 );
+                     const std::string & information = {}, int initialSelection = 0, const std::function<std::string( int )> & infoForIndex = {},
+                     bool allowXAction = false, int * outSelectedIndex = nullptr );
     void show3DSSettings( bool fromAdventureMap );
     bool show3DSAudioSettings( bool fromAdventureMap );
 }

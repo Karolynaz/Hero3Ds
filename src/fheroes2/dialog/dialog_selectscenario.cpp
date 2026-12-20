@@ -24,6 +24,7 @@
 #include "dialog_selectscenario.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <optional>
@@ -32,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "color.h"
 #include "cursor.h"
 #include "dialog.h"
 #include "difficulty.h"
@@ -481,21 +483,91 @@ const Maps::FileInfo * Dialog::SelectScenario( MapsFileInfoList & all, const boo
 
 #if defined( TARGET_NINTENDO_3DS )
     if ( !isForEditor ) {
-        std::vector<std::string> labels;
-        labels.reserve( all.size() );
-        for ( const auto & map : all )
-            labels.push_back( map.name );
+        const auto sizeLabel = []( const int sizeFilter ) -> std::string {
+            switch ( sizeFilter ) {
+            case Maps::SMALL:
+                return _( "Small" );
+            case Maps::MEDIUM:
+                return _( "Medium" );
+            case Maps::LARGE:
+                return _( "Large" );
+            case Maps::XLARGE:
+                return _( "Extra Large" );
+            default:
+                return _( "All" );
+            }
+        };
+        const auto mapVersionLabel = []( const GameVersion version ) -> std::string {
+            switch ( version ) {
+            case GameVersion::PRICE_OF_LOYALTY:
+                return "PoL";
+            case GameVersion::RESURRECTION:
+                return "Resurrection";
+            default:
+                return "SW";
+            }
+        };
+        const std::array<int, 5> filterOrder{ 0, Maps::SMALL, Maps::MEDIUM, Maps::LARGE, Maps::XLARGE };
+        std::vector<int> availableFilters{ 0 };
+        for ( size_t i = 1; i < filterOrder.size(); ++i ) {
+            const int sz = filterOrder[i];
+            if ( std::any_of( all.begin(), all.end(), [sz]( const Maps::FileInfo & info ) { return info.width == sz; } ) ) {
+                availableFilters.push_back( sz );
+            }
+        }
+        const bool hasMultipleSizes = availableFilters.size() > 2;
+        size_t filterIdx = 0;
         int focus = 0;
         while ( true ) {
-            const int selected = fheroes2::show3DSMenu( _( "Select Map" ), labels, {}, true,
-                                                        _( "Choose a scenario. Its description will appear on the top screen before you confirm." ), focus );
-            if ( selected < 0 )
+            const int activeFilter = availableFilters[filterIdx];
+            std::vector<size_t> indices;
+            std::vector<std::string> labels;
+            indices.reserve( all.size() );
+            labels.reserve( all.size() );
+            for ( size_t i = 0; i < all.size(); ++i ) {
+                if ( activeFilter == 0 || all[i].width == activeFilter ) {
+                    indices.push_back( i );
+                    labels.push_back( all[i].name );
+                }
+            }
+            if ( indices.empty() ) {
                 return nullptr;
-            focus = selected;
-            const auto & map = all[selected];
-            const std::string info = map.name + "\n" + std::to_string( map.width ) + " x " + std::to_string( map.height ) + "\n" + map.description;
-            if ( fheroes2::show3DSMenu( _( "Scenario" ), { _( "Select" ), _( "Back" ) }, {}, true, info ) == 0 )
-                return &all[selected];
+            }
+            if ( focus >= static_cast<int>( indices.size() ) ) {
+                focus = 0;
+            }
+            const auto infoForIndex = [&]( const int idx ) -> std::string {
+                if ( idx < 0 || static_cast<size_t>( idx ) >= indices.size() ) {
+                    return {};
+                }
+                const auto & map = all[indices[static_cast<size_t>( idx )]];
+                const std::string line2 = sizeLabel( map.width ) + " " + std::to_string( map.width ) + "x" + std::to_string( map.height ) + "   "
+                                          + Difficulty::String( map.difficulty );
+                const std::string line3 = std::string( _( "Players" ) ) + ": " + std::to_string( Color::Count( map.kingdomColors ) ) + "   "
+                                          + _( "Human" ) + ": " + std::to_string( Color::Count( map.colorsAvailableForHumans ) ) + "   "
+                                          + mapVersionLabel( map.version );
+                std::string hint = std::string( _( "A: Select" ) ) + "   " + _( "B: Back" );
+                if ( hasMultipleSizes ) {
+                    hint += "   " + std::string( _( "X: Size" ) );
+                }
+                hint += "   " + std::string( _( "L/R: Scroll" ) );
+                return map.name + "\n" + line2 + "\n" + line3 + "\n\n" + map.description + "\n\n" + hint;
+            };
+            const std::string menuTitle = hasMultipleSizes ? ( std::string( _( "Select Map" ) ) + " (" + sizeLabel( activeFilter ) + ")" ) : std::string( _( "Select Map" ) );
+            int outFocus = focus;
+            const int selected = fheroes2::show3DSMenu( menuTitle, labels, {}, true, {}, focus, infoForIndex, hasMultipleSizes, &outFocus );
+            if ( selected == -1 ) {
+                return nullptr;
+            }
+            if ( selected == -2 ) {
+                filterIdx = ( filterIdx + 1 ) % availableFilters.size();
+                focus = 0;
+                continue;
+            }
+            if ( selected >= 0 && static_cast<size_t>( selected ) < indices.size() ) {
+                return &all[indices[static_cast<size_t>( selected )]];
+            }
+            return nullptr;
         }
     }
 #endif

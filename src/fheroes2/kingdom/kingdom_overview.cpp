@@ -67,6 +67,17 @@
 #include "ui_tool.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#include <3ds.h>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+
+#include "pal.h"
+#include "race.h"
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -767,7 +778,591 @@ void Kingdom::openOverviewDialog()
     fheroes2::Display & display = fheroes2::Display::instance();
 
 #if defined( TARGET_NINTENDO_3DS )
-    const fheroes2::Scope3DSCastleView kingdomOverview3DS( true );
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+        const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+        const uint8_t colorDarkBg = fheroes2::GetColorId( 24, 18, 12 );
+        const uint8_t colorBorder = fheroes2::GetColorId( 118, 86, 46 );
+
+        constexpr int32_t tabHeroesX = 12;
+        constexpr int32_t tabTownsX = 164;
+        constexpr int32_t tabY = 252;
+        constexpr int32_t tabW = 144;
+        constexpr int32_t tabH = 24;
+        const fheroes2::Rect tabHeroesRect{ tabHeroesX, tabY, tabW, tabH };
+        const fheroes2::Rect tabTownsRect{ tabTownsX, tabY, tabW, tabH };
+
+        constexpr int32_t listX = 14;
+        constexpr int32_t listY = 282;
+        constexpr int32_t listW = 282;
+        constexpr int32_t listH = 152;
+        constexpr int32_t btnH = 34;
+        constexpr int32_t gap = 4;
+        constexpr int32_t pitch = btnH + gap;
+
+        const fheroes2::Rect btnOpenRect{ 12, 440, 94, 28 };
+        const fheroes2::Rect btnIncomeRect{ 113, 440, 94, 28 };
+        const fheroes2::Rect btnExitRect{ 214, 440, 94, 28 };
+
+        const auto truncateToWidth = []( const std::string & src, const fheroes2::FontType font, const int32_t maxW ) -> std::string {
+            if ( fheroes2::Text( src, font ).width() <= maxW ) {
+                return src;
+            }
+            std::string trimmed = src;
+            while ( !trimmed.empty() && fheroes2::Text( trimmed + "...", font ).width() > maxW ) {
+                trimmed.pop_back();
+            }
+            return trimmed + "...";
+        };
+
+        bool showCastles = Modes( KINGDOM_OVERVIEW_CASTLE_SELECTION );
+        int selectedHero = heroes.empty() ? -1 : std::clamp<int>( static_cast<int>( _topHeroInKingdomView ), 0, static_cast<int>( heroes.size() ) - 1 );
+        int selectedCastle = castles.empty() ? -1 : std::clamp<int>( static_cast<int>( _topCastleInKingdomView ), 0, static_cast<int>( castles.size() ) - 1 );
+        int pressedIndex = -1;
+        bool pressedOpen = false;
+        bool pressedIncome = false;
+        bool pressedExit = false;
+        uint32_t worldMapRedrawMask = 0;
+
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Kingdom Overview" ) );
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 } );
+
+        fheroes2::ImageRestorer topContentRestorer( display, 12, 36, 376, 192 );
+        fheroes2::ImageRestorer tabsBackground( display, 12, tabY, 296, tabH );
+        fheroes2::ImageRestorer listBackground( display, listX, listY, 296, listH );
+        fheroes2::ImageRestorer actionsBackground( display, 12, 440, 296, 28 );
+
+        fheroes2::Image listBuffer( listW, listH );
+        listBuffer._disableTransformLayer();
+
+        struct RowSprite
+        {
+            std::string label;
+            bool built{ false };
+            fheroes2::Sprite def;
+            fheroes2::Sprite foc;
+            fheroes2::Sprite prs;
+            fheroes2::Sprite dis;
+        };
+        std::vector<RowSprite> rows;
+        int32_t totalListH = 0;
+        int32_t maxScroll = 0;
+        double targetScroll = 0.0;
+        double currentScroll = 0.0;
+
+        fheroes2::Sprite tabHDef, tabHFoc, tabHPrs, tabHDis;
+        fheroes2::Sprite tabCDef, tabCFoc, tabCPrs, tabCDis;
+        fheroes2::Sprite openDef, openFoc, openPrs, openDis;
+        fheroes2::Sprite incDef, incFoc, incPrs, incDis;
+        fheroes2::Sprite exitDef, exitFoc, exitPrs, exitDis;
+        fheroes2::make3DSButtonSprites( _( "Open" ), btnOpenRect.width, btnOpenRect.height, openDef, openFoc, openPrs, openDis );
+        fheroes2::make3DSButtonSprites( _( "Income" ), btnIncomeRect.width, btnIncomeRect.height, incDef, incFoc, incPrs, incDis );
+        fheroes2::make3DSButtonSprites( _( "Exit" ), btnExitRect.width, btnExitRect.height, exitDef, exitFoc, exitPrs, exitDis );
+
+        const auto rebuildTabSprites = [&]() {
+            const std::string hLabel = std::string( _( "Heroes" ) ) + " (" + std::to_string( heroes.size() ) + ")";
+            const std::string cLabel = std::string( _( "Towns" ) ) + " (" + std::to_string( castles.size() ) + ")";
+            fheroes2::make3DSButtonSprites( hLabel, tabW, tabH, tabHDef, tabHFoc, tabHPrs, tabHDis );
+            fheroes2::make3DSButtonSprites( cLabel, tabW, tabH, tabCDef, tabCFoc, tabCPrs, tabCDis );
+        };
+
+        const auto rebuildRows = [&]() {
+            rows.clear();
+            if ( showCastles ) {
+                rows.reserve( castles.size() );
+                for ( const Castle * c : castles ) {
+                    RowSprite rs;
+                    rs.label = c ? ( c->GetName() + ( c->Modes( Castle::ALLOW_TO_BUILD_TODAY ) ? " *" : "" ) ) : std::string();
+                    rows.push_back( std::move( rs ) );
+                }
+                if ( castles.empty() ) {
+                    selectedCastle = -1;
+                }
+                else {
+                    selectedCastle = std::clamp<int>( selectedCastle < 0 ? 0 : selectedCastle, 0, static_cast<int>( castles.size() ) - 1 );
+                }
+            }
+            else {
+                rows.reserve( heroes.size() );
+                for ( const Heroes * h : heroes ) {
+                    RowSprite rs;
+                    rs.label = h ? ( h->GetName() + " (" + _( "Lv" ) + " " + std::to_string( h->GetLevel() ) + ")" ) : std::string();
+                    rows.push_back( std::move( rs ) );
+                }
+                if ( heroes.empty() ) {
+                    selectedHero = -1;
+                }
+                else {
+                    selectedHero = std::clamp<int>( selectedHero < 0 ? 0 : selectedHero, 0, static_cast<int>( heroes.size() ) - 1 );
+                }
+            }
+            totalListH = rows.empty() ? 0 : static_cast<int32_t>( rows.size() ) * btnH + static_cast<int32_t>( rows.size() - 1 ) * gap;
+            maxScroll = std::max<int32_t>( 0, totalListH - listH );
+            pressedIndex = -1;
+        };
+
+        const auto activeSelection = [&]() -> int { return showCastles ? selectedCastle : selectedHero; };
+        const auto setActiveSelection = [&]( const int idx ) {
+            if ( showCastles ) {
+                selectedCastle = idx;
+            }
+            else {
+                selectedHero = idx;
+            }
+        };
+
+        const auto ensureSelectedVisible = [&]() {
+            const int idx = activeSelection();
+            if ( idx < 0 || maxScroll <= 0 ) {
+                targetScroll = 0.0;
+                return;
+            }
+            const int32_t itemTop = idx * pitch;
+            const int32_t itemBottom = itemTop + btnH;
+            if ( itemTop < targetScroll ) {
+                targetScroll = std::max<double>( 0.0, static_cast<double>( itemTop ) );
+            }
+            else if ( itemBottom > targetScroll + listH ) {
+                targetScroll = std::min<double>( static_cast<double>( maxScroll ), static_cast<double>( itemBottom - listH ) );
+            }
+        };
+
+        const auto redrawTop = [&]() {
+            topContentRestorer.restore();
+            if ( !showCastles ) {
+                if ( selectedHero < 0 || static_cast<size_t>( selectedHero ) >= heroes.size() || !heroes[static_cast<size_t>( selectedHero )] ) {
+                    const fheroes2::Text emptyTxt( _( "No heroes available." ), fheroes2::FontType::normalWhite() );
+                    emptyTxt.draw( 200 - emptyTxt.width() / 2, 82, display );
+                }
+                else {
+                    Heroes * h = heroes[static_cast<size_t>( selectedHero )];
+                    const fheroes2::Sprite & portrait = h->GetPortrait( PORT_MEDIUM );
+                    h->PortraitRedraw( 18, 42, PORT_MEDIUM, display );
+                    if ( !portrait.empty() ) {
+                        fheroes2::DrawRect( display, { 17, 41, portrait.width() + 2, portrait.height() + 2 }, colorBorder );
+                    }
+                    fheroes2::Text( truncateToWidth( h->GetName(), fheroes2::FontType::normalYellow(), 296 ), fheroes2::FontType::normalYellow() )
+                        .draw( 76, 42, 300, display );
+                    const std::string lvLine = std::string( _( "Lv" ) ) + " " + std::to_string( h->GetLevel() ) + " " + Race::String( h->GetRace() ) + "   "
+                                               + _( "SP" ) + ": " + std::to_string( h->GetSpellPoints() ) + "/" + std::to_string( h->GetMaxSpellPoints() );
+                    fheroes2::Text( lvLine, fheroes2::FontType::smallWhite() ).draw( 76, 60, 300, display );
+                    const std::string statsLine = std::string( _( "Atk" ) ) + " " + std::to_string( h->GetAttack() ) + "  " + _( "Def" ) + " "
+                                                  + std::to_string( h->GetDefense() ) + "  " + _( "Pwr" ) + " " + std::to_string( h->GetPower() ) + "  "
+                                                  + _( "Knw" ) + " " + std::to_string( h->GetKnowledge() );
+                    fheroes2::Text( statsLine, fheroes2::FontType::smallWhite() ).draw( 76, 75, 300, display );
+
+                    ArmyBar armyBar( &h->GetArmy(), true, true, false, false );
+                    armyBar.setTableSize( { 5, 1 } );
+                    armyBar.setInBetweenItemsOffset( { 5, 0 } );
+                    armyBar.setRenderingOffset( { 18, 94 } );
+                    armyBar.Redraw( display );
+
+                    int artCount = 0;
+                    for ( const auto & art : h->GetBagArtifacts() ) {
+                        if ( art.isValid() ) {
+                            ++artCount;
+                        }
+                    }
+                    fheroes2::Text( std::string( _( "Move" ) ) + ": " + std::to_string( h->GetMovePoints() ) + "/" + std::to_string( h->GetMaxMovePoints() ),
+                                    fheroes2::FontType::smallWhite() )
+                        .draw( 262, 96, 120, display );
+                    fheroes2::Text( std::string( _( "Mor" ) ) + ": " + std::to_string( h->GetMorale() ) + "  " + _( "Lck" ) + ": " + std::to_string( h->GetLuck() ),
+                                    fheroes2::FontType::smallWhite() )
+                        .draw( 262, 111, 120, display );
+                    fheroes2::Text( std::string( _( "Artifacts" ) ) + ": " + std::to_string( artCount ), fheroes2::FontType::smallWhite() )
+                        .draw( 262, 126, 120, display );
+                }
+            }
+            else {
+                if ( selectedCastle < 0 || static_cast<size_t>( selectedCastle ) >= castles.size() || !castles[static_cast<size_t>( selectedCastle )] ) {
+                    const fheroes2::Text emptyTxt( _( "No towns or castles." ), fheroes2::FontType::normalWhite() );
+                    emptyTxt.draw( 200 - emptyTxt.width() / 2, 82, display );
+                }
+                else {
+                    Castle * c = castles[static_cast<size_t>( selectedCastle )];
+                    Interface::redrawCastleIcon( *c, 18, 42 );
+                    if ( const Heroes * vh = c->GetHero(); vh != nullptr ) {
+                        Interface::redrawHeroesIcon( *vh, 18, 66 );
+                    }
+                    fheroes2::Text( truncateToWidth( c->GetName(), fheroes2::FontType::normalYellow(), 296 ), fheroes2::FontType::normalYellow() )
+                        .draw( 76, 42, 300, display );
+                    const std::string kindLine = std::string( c->isCastle() ? _( "Castle" ) : _( "Town" ) ) + " - " + Race::String( c->GetRace() )
+                                                 + ( c->Modes( Castle::ALLOW_TO_BUILD_TODAY ) ? "  [Can Build]" : "  [Built]" );
+                    fheroes2::Text( truncateToWidth( kindLine, fheroes2::FontType::smallWhite(), 300 ), fheroes2::FontType::smallWhite() )
+                        .draw( 76, 60, 300, display );
+                    const std::string heroLine = c->GetHero() ? ( std::string( _( "Hero" ) ) + ": " + c->GetHero()->GetName() ) : std::string( _( "No visiting hero" ) );
+                    fheroes2::Text( truncateToWidth( heroLine, fheroes2::FontType::smallWhite(), 300 ), fheroes2::FontType::smallWhite() )
+                        .draw( 76, 75, 300, display );
+
+                    ArmyBar armyBar( &c->GetActualArmy(), true, true, false, false );
+                    armyBar.setTableSize( { 5, 1 } );
+                    armyBar.setInBetweenItemsOffset( { 5, 0 } );
+                    armyBar.setRenderingOffset( { 18, 94 } );
+                    armyBar.Redraw( display );
+
+                    fheroes2::Text( std::string( _( "Mage Guild" ) ) + ": " + _( "Lv" ) + " " + std::to_string( c->GetLevelMageGuild() ),
+                                    fheroes2::FontType::smallWhite() )
+                        .draw( 262, 96, 120, display );
+                    fheroes2::Text( std::string( _( "Buildings" ) ) + ": " + std::to_string( c->CountBuildings() ), fheroes2::FontType::smallWhite() )
+                        .draw( 262, 111, 120, display );
+                    fheroes2::Text( std::string( _( "Day" ) ) + ": " + std::to_string( world.GetDay() ), fheroes2::FontType::smallWhite() )
+                        .draw( 262, 126, 120, display );
+                }
+            }
+
+            fheroes2::Fill( display, 14, 144, 372, 82, colorDarkBg );
+            fheroes2::DrawRect( display, { 14, 144, 372, 82 }, colorBorder );
+            const Funds income = GetIncome( INCOME_ARTIFACTS | INCOME_HERO_SKILLS | INCOME_CAMPAIGN_BONUS );
+            const Funds & curFunds = GetFunds();
+            const uint32_t lighthouseCount = world.CountCapturedObject( MP2::OBJ_LIGHTHOUSE, GetColor() );
+            const std::string resHeader = std::string( _( "Day" ) ) + ": " + std::to_string( world.GetDay() ) + "   " + _( "Gold/Day" ) + ": +"
+                                          + std::to_string( income.gold ) + "   " + _( "Lighthouses" ) + ": " + std::to_string( lighthouseCount );
+            fheroes2::Text( resHeader, fheroes2::FontType::smallYellow() ).draw( 22, 148, 356, display );
+
+            const std::array<int, 7> resTypes{ Resource::WOOD, Resource::MERCURY, Resource::ORE, Resource::SULFUR, Resource::CRYSTAL, Resource::GEMS, Resource::GOLD };
+            for ( size_t i = 0; i < resTypes.size(); ++i ) {
+                const int32_t colX = 18 + static_cast<int32_t>( i ) * 52;
+                const int res = resTypes[i];
+                const fheroes2::Sprite & icon = Assets::getImage( ICN::RESOURCE, Resource::getIconIcnIndex( res ) );
+                fheroes2::drawFittedSprite3DS( icon, display, { colX + 13, 165, 26, 20 } );
+                const fheroes2::Text amtTxt( std::to_string( curFunds.Get( res ) ), fheroes2::FontType::smallWhite() );
+                amtTxt.draw( colX + 26 - amtTxt.width() / 2, 189, display );
+                const fheroes2::Text mineTxt( CapturedExtInfoString( res, GetColor(), income ), fheroes2::FontType::smallYellow() );
+                mineTxt.draw( colX + 26 - mineTxt.width() / 2, 206, display );
+            }
+        };
+
+        const auto redrawTabs = [&]() {
+            tabsBackground.restore();
+            const fheroes2::Sprite & hSpr = !showCastles ? tabHFoc : tabHDef;
+            const fheroes2::Sprite & cSpr = showCastles ? tabCFoc : tabCDef;
+            fheroes2::Copy( hSpr, 0, 0, display, tabHeroesRect.x, tabHeroesRect.y, tabHeroesRect.width, tabHeroesRect.height );
+            fheroes2::Copy( cSpr, 0, 0, display, tabTownsRect.x, tabTownsRect.y, tabTownsRect.width, tabTownsRect.height );
+        };
+
+        const auto redrawActions = [&]() {
+            actionsBackground.restore();
+            const bool canOpen = activeSelection() >= 0;
+            const fheroes2::Sprite & openSpr = !canOpen ? openDis : ( pressedOpen ? openPrs : openDef );
+            const fheroes2::Sprite & incSpr = pressedIncome ? incPrs : incDef;
+            const fheroes2::Sprite & exitSpr = pressedExit ? exitPrs : exitDef;
+            fheroes2::Copy( openSpr, 0, 0, display, btnOpenRect.x, btnOpenRect.y, btnOpenRect.width, btnOpenRect.height );
+            fheroes2::Copy( incSpr, 0, 0, display, btnIncomeRect.x, btnIncomeRect.y, btnIncomeRect.width, btnIncomeRect.height );
+            fheroes2::Copy( exitSpr, 0, 0, display, btnExitRect.x, btnExitRect.y, btnExitRect.width, btnExitRect.height );
+        };
+
+        const auto redrawList = [&]() {
+            listBackground.restore();
+            if ( rows.empty() ) {
+                return;
+            }
+            fheroes2::Copy( display, listX, listY, listBuffer, 0, 0, listW, listH );
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( currentScroll ) );
+            const int sel = activeSelection();
+            for ( size_t i = 0; i < rows.size(); ++i ) {
+                const int32_t iy = static_cast<int32_t>( i ) * pitch - scrollPx;
+                if ( iy + btnH <= 0 || iy >= listH ) {
+                    continue;
+                }
+                if ( !rows[i].built ) {
+                    fheroes2::make3DSButtonSprites( rows[i].label, listW, btnH, rows[i].def, rows[i].foc, rows[i].prs, rows[i].dis );
+                    rows[i].built = true;
+                }
+                const fheroes2::Sprite & spr = ( static_cast<int>( i ) == pressedIndex ) ? rows[i].prs
+                                               : ( static_cast<int>( i ) == sel )        ? rows[i].foc
+                                                                                         : rows[i].def;
+                const int32_t srcY = iy < 0 ? -iy : 0;
+                const int32_t dstY = std::max<int32_t>( 0, iy );
+                const int32_t drawH = std::min<int32_t>( btnH - srcY, listH - dstY );
+                if ( drawH > 0 ) {
+                    fheroes2::Copy( spr, 0, srcY, listBuffer, 0, dstY, listW, drawH );
+                }
+            }
+            fheroes2::Copy( listBuffer, 0, 0, display, listX, listY, listW, listH );
+            if ( maxScroll > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 300, listY, 6, listH }, scrollPx, maxScroll, listH, totalListH );
+            }
+        };
+
+        const auto hitTestRow = [&]( const fheroes2::Point & pt ) -> int {
+            if ( pt.x < listX || pt.x >= listX + listW || pt.y < listY || pt.y >= listY + listH ) {
+                return -1;
+            }
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( currentScroll ) );
+            const int32_t ly = pt.y - listY + scrollPx;
+            if ( ly < 0 ) {
+                return -1;
+            }
+            const int idx = ly / pitch;
+            if ( idx < 0 || static_cast<size_t>( idx ) >= rows.size() ) {
+                return -1;
+            }
+            if ( ly - idx * pitch >= btnH ) {
+                return -1;
+            }
+            return idx;
+        };
+
+        const auto switchTab = [&]( const bool toCastles ) -> bool {
+            if ( showCastles == toCastles ) {
+                return false;
+            }
+            showCastles = toCastles;
+            if ( showCastles ) {
+                SetModes( KINGDOM_OVERVIEW_CASTLE_SELECTION );
+            }
+            else {
+                ResetModes( KINGDOM_OVERVIEW_CASTLE_SELECTION );
+            }
+            rebuildRows();
+            ensureSelectedVisible();
+            currentScroll = targetScroll;
+            return true;
+        };
+
+        const auto openSelected = [&]() {
+            if ( showCastles ) {
+                if ( selectedCastle >= 0 && static_cast<size_t>( selectedCastle ) < castles.size() && castles[static_cast<size_t>( selectedCastle )] ) {
+                    Game::OpenCastleDialog( *castles[static_cast<size_t>( selectedCastle )], false, false );
+                }
+            }
+            else {
+                if ( selectedHero >= 0 && static_cast<size_t>( selectedHero ) < heroes.size() && heroes[static_cast<size_t>( selectedHero )] ) {
+                    Game::OpenHeroesDialog( *heroes[static_cast<size_t>( selectedHero )], false, false );
+                }
+            }
+            worldMapRedrawMask |= Interface::AdventureMap::Get().getRedrawMask() | Interface::REDRAW_HEROES;
+            rebuildTabSprites();
+            rebuildRows();
+            ensureSelectedVisible();
+            currentScroll = targetScroll;
+        };
+
+        rebuildTabSprites();
+        rebuildRows();
+        ensureSelectedVisible();
+        currentScroll = targetScroll;
+        redrawTop();
+        redrawTabs();
+        redrawList();
+        redrawActions();
+        display.render();
+
+        fheroes2::Time frameTimer;
+        int prevDir = 0;
+        double dirRepeat = 0.0;
+        bool touchTracking = false;
+        bool touchMoved = false;
+        bool touchAlreadySelected = false;
+        int32_t touchStartY = 0;
+        int32_t touchLastY = 0;
+        int lastDrawnScroll = static_cast<int>( std::lround( currentScroll ) );
+
+        LocalEvent & le = LocalEvent::Get();
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+            bool topDirty = false;
+            bool tabsDirty = false;
+            bool listDirty = false;
+            bool actionsDirty = false;
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition circle{};
+            hidCircleRead( &circle );
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                break;
+            }
+            if ( down & ( KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT ) ) {
+                if ( switchTab( !showCastles ) ) {
+                    topDirty = tabsDirty = listDirty = actionsDirty = true;
+                }
+            }
+            if ( down & KEY_X ) {
+                fheroes2::showKingdomIncome( *this, Dialog::OK );
+                topDirty = tabsDirty = listDirty = actionsDirty = true;
+            }
+            if ( ( down & ( KEY_A | KEY_START ) ) && activeSelection() >= 0 ) {
+                openSelected();
+                topDirty = tabsDirty = listDirty = actionsDirty = true;
+            }
+
+            if ( !rows.empty() ) {
+                const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+                const int stickDir = ( circle.dy > 60 ) ? -1 : ( ( circle.dy < -60 ) ? 1 : 0 );
+                const int dir = dpadDir ? dpadDir : stickDir;
+                if ( dir != 0 ) {
+                    dirRepeat += dt;
+                    if ( dir != prevDir || dirRepeat >= 0.24 ) {
+                        const int cur = activeSelection();
+                        const int count = static_cast<int>( rows.size() );
+                        const int nextIdx = ( cur + dir + count ) % count;
+                        if ( nextIdx != cur ) {
+                            setActiveSelection( nextIdx );
+                            ensureSelectedVisible();
+                            topDirty = listDirty = true;
+                        }
+                        dirRepeat = ( dir == prevDir ) ? 0.13 : 0.0;
+                    }
+                }
+                else {
+                    dirRepeat = 0.0;
+                }
+                prevDir = dir;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point touchPt( tp.px, tp.py + 240 );
+                if ( tabHeroesRect & touchPt ) {
+                    if ( switchTab( false ) ) {
+                        topDirty = tabsDirty = listDirty = actionsDirty = true;
+                    }
+                }
+                else if ( tabTownsRect & touchPt ) {
+                    if ( switchTab( true ) ) {
+                        topDirty = tabsDirty = listDirty = actionsDirty = true;
+                    }
+                }
+                else if ( btnExitRect & touchPt ) {
+                    pressedExit = true;
+                    actionsDirty = true;
+                }
+                else if ( btnIncomeRect & touchPt ) {
+                    pressedIncome = true;
+                    actionsDirty = true;
+                }
+                else if ( ( btnOpenRect & touchPt ) && activeSelection() >= 0 ) {
+                    pressedOpen = true;
+                    actionsDirty = true;
+                }
+                else if ( touchPt.x >= listX && touchPt.x < listX + listW && touchPt.y >= listY && touchPt.y < listY + listH ) {
+                    touchTracking = true;
+                    touchMoved = false;
+                    touchAlreadySelected = false;
+                    touchStartY = touchPt.y;
+                    touchLastY = touchPt.y;
+                    const int hit = hitTestRow( touchPt );
+                    if ( hit >= 0 ) {
+                        pressedIndex = hit;
+                        touchAlreadySelected = ( hit == activeSelection() );
+                        if ( hit != activeSelection() ) {
+                            setActiveSelection( hit );
+                            ensureSelectedVisible();
+                            topDirty = actionsDirty = true;
+                        }
+                        listDirty = true;
+                    }
+                }
+            }
+            else if ( held & KEY_TOUCH ) {
+                if ( touchTracking ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    const int32_t touchY = tp.py + 240;
+                    if ( std::abs( touchY - touchStartY ) >= 6 ) {
+                        touchMoved = true;
+                        if ( pressedIndex != -1 ) {
+                            pressedIndex = -1;
+                            listDirty = true;
+                        }
+                    }
+                    if ( touchMoved && maxScroll > 0 ) {
+                        const int32_t dy = touchY - touchLastY;
+                        if ( dy != 0 ) {
+                            currentScroll = std::clamp<double>( currentScroll - dy, 0.0, static_cast<double>( maxScroll ) );
+                            targetScroll = currentScroll;
+                            listDirty = true;
+                        }
+                    }
+                    touchLastY = touchY;
+                }
+            }
+            else {
+                if ( pressedExit ) {
+                    pressedExit = false;
+                    break;
+                }
+                if ( pressedIncome ) {
+                    pressedIncome = false;
+                    actionsDirty = true;
+                    fheroes2::showKingdomIncome( *this, Dialog::OK );
+                    topDirty = tabsDirty = listDirty = actionsDirty = true;
+                }
+                if ( pressedOpen ) {
+                    pressedOpen = false;
+                    actionsDirty = true;
+                    if ( activeSelection() >= 0 ) {
+                        openSelected();
+                        topDirty = tabsDirty = listDirty = actionsDirty = true;
+                    }
+                }
+                if ( touchTracking ) {
+                    const bool activate = !touchMoved && touchAlreadySelected && pressedIndex >= 0;
+                    touchTracking = false;
+                    touchAlreadySelected = false;
+                    if ( pressedIndex != -1 ) {
+                        pressedIndex = -1;
+                        listDirty = true;
+                    }
+                    if ( activate ) {
+                        openSelected();
+                        topDirty = tabsDirty = listDirty = actionsDirty = true;
+                    }
+                }
+            }
+
+            if ( !touchTracking && std::abs( targetScroll - currentScroll ) > 0.4 ) {
+                currentScroll += ( targetScroll - currentScroll ) * std::min( 1.0, dt * 15.0 );
+                if ( std::abs( targetScroll - currentScroll ) <= 0.4 ) {
+                    currentScroll = targetScroll;
+                }
+            }
+
+            const int curScrollInt = static_cast<int>( std::lround( currentScroll ) );
+            if ( curScrollInt != lastDrawnScroll ) {
+                lastDrawnScroll = curScrollInt;
+                listDirty = true;
+            }
+
+            if ( topDirty ) {
+                redrawTop();
+            }
+            if ( tabsDirty ) {
+                redrawTabs();
+            }
+            if ( listDirty ) {
+                redrawList();
+            }
+            if ( actionsDirty ) {
+                redrawActions();
+            }
+            if ( topDirty || tabsDirty || listDirty || actionsDirty ) {
+                display.render();
+            }
+        }
+
+        _topHeroInKingdomView = static_cast<int32_t>( std::max( 0, selectedHero ) );
+        _topCastleInKingdomView = static_cast<int32_t>( std::max( 0, selectedCastle ) );
+        Interface::AdventureMap::Get().getGameArea().setFastScrollStatus( false );
+        Game::SetUpdateSoundsOnFocusUpdate( true );
+
+        Interface::AdventureMap & adventureMapInterface = Interface::AdventureMap::Get();
+        if ( worldMapRedrawMask != 0 ) {
+            adventureMapInterface.setRedraw( worldMapRedrawMask );
+            adventureMapInterface.ResetFocus( Interface::GetFocusType(), false );
+        }
+        adventureMapInterface.RedrawFocus();
+        return;
+    }
 #endif
 
     // setup cursor

@@ -328,17 +328,6 @@ namespace
 
         MapsFileInfoList lists = getSortedMapsFileInfoList();
 #if defined( TARGET_NINTENDO_3DS )
-        std::vector<std::string> labels;
-        if ( isEditing ) {
-            labels.emplace_back( _( "New Save" ) );
-        }
-        for ( const auto & entry : lists ) {
-            labels.emplace_back( System::GetStem( entry.filename ) );
-        }
-        if ( labels.empty() ) {
-            fheroes2::showStandardTextMessage( header, _( "No save files to load." ), Dialog::OK );
-            return {};
-        }
         int initial = 0;
         for ( size_t i = 0; i < lists.size(); ++i ) {
             if ( lists[i].filename == lastfile ) {
@@ -347,31 +336,80 @@ namespace
             }
         }
         while ( true ) {
-            const int selected = fheroes2::show3DSMenu( header, labels, {}, true,
-                                                        isEditing ? _( "Select an existing save to replace it, or choose New Save to create a save for the current day." )
-                                                                  : _( "Select a saved game. Scroll smoothly with the Circle Pad or D-pad. B cancels." ),
-                                                        initial );
-            if ( selected < 0 ) {
+            std::vector<std::string> labels;
+            if ( isEditing ) {
+                labels.emplace_back( _( "New Save" ) );
+            }
+            for ( const auto & entry : lists ) {
+                labels.emplace_back( System::GetStem( entry.filename ) );
+            }
+            if ( labels.empty() ) {
+                fheroes2::showStandardTextMessage( header, _( "No save files to load." ), Dialog::OK );
                 return {};
             }
-            initial = selected;
-            const bool newSave = isEditing && selected == 0;
-            const auto & info = newSave ? Settings::Get().getCurrentMapInfo() : lists[static_cast<size_t>( selected ) - ( isEditing ? 1 : 0 )];
-            const std::string path = newSave ? lastfile : info.filename;
-            std::string details = std::string( _( "File" ) ) + ": " + System::GetStem( path ) + "\n" + _( "Map" ) + ": " + info.name + "\n" + _( "Month" ) + ": "
-                                  + std::to_string( newSave ? world.GetMonth() : info.worldMonth ) + "  " + _( "Week" ) + ": "
-                                  + std::to_string( newSave ? world.GetWeek() : info.worldWeek ) + "  " + _( "Day" ) + ": "
-                                  + std::to_string( newSave ? world.GetDay() : info.worldDay );
-            if ( !newSave ) {
-                const tm date = System::GetTM( info.timestamp );
-                char formattedDate[64]{};
-                std::strftime( formattedDate, sizeof( formattedDate ), "%Y-%m-%d %H:%M", &date );
-                details += "\n" + std::string( _( "Date" ) ) + ": " + formattedDate;
+            if ( initial >= static_cast<int>( labels.size() ) ) {
+                initial = static_cast<int>( labels.size() ) - 1;
             }
-            const int confirmed = fheroes2::show3DSMenu( header, { _( "Select" ), _( "Back" ) }, {}, true, details );
-            if ( confirmed == 0 ) {
-                return path;
+            if ( initial < 0 ) {
+                initial = 0;
             }
+            const auto infoForIndex = [&]( const int idx ) -> std::string {
+                if ( idx < 0 || static_cast<size_t>( idx ) >= labels.size() ) {
+                    return {};
+                }
+                const bool newSave = isEditing && idx == 0;
+                const auto & info = newSave ? Settings::Get().getCurrentMapInfo() : lists[static_cast<size_t>( idx ) - ( isEditing ? 1 : 0 )];
+                const std::string path = newSave ? lastfile : info.filename;
+                std::string details = std::string( _( "File" ) ) + ": " + System::GetStem( path ) + "\n" + _( "Map" ) + ": " + info.name + "\n"
+                                      + std::to_string( info.width ) + "x" + std::to_string( info.height ) + "\n" + _( "Month" ) + ": "
+                                      + std::to_string( newSave ? world.GetMonth() : info.worldMonth ) + "  " + _( "Week" ) + ": "
+                                      + std::to_string( newSave ? world.GetWeek() : info.worldWeek ) + "  " + _( "Day" ) + ": "
+                                      + std::to_string( newSave ? world.GetDay() : info.worldDay );
+                if ( !newSave ) {
+                    const tm date = System::GetTM( info.timestamp );
+                    char formattedDate[64]{};
+                    std::strftime( formattedDate, sizeof( formattedDate ), "%Y-%m-%d %H:%M", &date );
+                    details += "\n" + std::string( _( "Date" ) ) + ": " + formattedDate;
+                    details += "\n\n" + std::string( _( "A: Select" ) ) + "   " + _( "B: Back" ) + "   " + _( "X: Delete" );
+                }
+                else {
+                    details += "\n\n" + std::string( _( "A: Save" ) ) + "   " + _( "B: Back" );
+                }
+                return details;
+            };
+            int outFocus = initial;
+            const int selected = fheroes2::show3DSMenu( header, labels, {}, true, {}, initial, infoForIndex, true, &outFocus );
+            if ( selected == -1 ) {
+                return {};
+            }
+            if ( selected == -2 ) {
+                const bool onNewSave = isEditing && outFocus == 0;
+                if ( !onNewSave && outFocus >= 0 ) {
+                    const size_t listIdx = static_cast<size_t>( outFocus ) - ( isEditing ? 1 : 0 );
+                    if ( listIdx < lists.size() ) {
+                        const std::string targetPath = lists[listIdx].filename;
+                        const std::string msg = std::string( _( "Are you sure you want to delete file:" ) ) + "\n" + System::GetStem( targetPath );
+                        if ( fheroes2::showStandardTextMessage( header, msg, Dialog::YES | Dialog::NO ) == Dialog::YES ) {
+                            if ( System::Unlink( targetPath ) ) {
+                                lists.erase( lists.begin() + static_cast<ptrdiff_t>( listIdx ) );
+                                initial = std::max( 0, outFocus - 1 );
+                            }
+                            else {
+                                ERROR_LOG( "Unable to delete file " << targetPath )
+                            }
+                        }
+                        else {
+                            initial = outFocus;
+                        }
+                    }
+                }
+                continue;
+            }
+            if ( selected >= 0 && static_cast<size_t>( selected ) < labels.size() ) {
+                const bool newSave = isEditing && selected == 0;
+                return newSave ? lastfile : lists[static_cast<size_t>( selected ) - ( isEditing ? 1 : 0 )].filename;
+            }
+            return {};
         }
 #endif
 

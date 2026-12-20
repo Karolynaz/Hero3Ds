@@ -396,35 +396,40 @@ namespace fheroes2
     }
 
     int show3DSMenu( const std::string & title, const std::vector<std::string> & labels, const std::vector<bool> & enabled, const bool cancel,
-                     const std::string & information, const int initialSelection )
+                     const std::string & information, const int initialSelection, const std::function<std::string( int )> & infoForIndex,
+                     const bool allowXAction, int * outSelectedIndex )
     {
-        const Scope3DSNativeDialog scope( !information.empty() );
+        const bool hasTopInfo = !information.empty() || static_cast<bool>( infoForIndex );
+        const Scope3DSNativeDialog scope( hasTopInfo );
         set3DSDialogDimBackground( false );
         set3DSDialogCancelable( cancel );
         set3DSDialogCustomNav( true );
 
         auto & display = Display::instance();
-        const Text infoText( information, FontType::normalWhite() );
         const Rect infoRoi{ 28, 54, 336, 152 };
-        const int32_t infoTotalH = information.empty() ? 0 : infoText.height( infoRoi.width );
-        const int32_t maximumInfoScroll = information.empty() ? 0 : std::max<int32_t>( 0, infoTotalH - infoRoi.height );
+        std::string activeInfo;
+        Text infoText( FontType::normalWhite() );
+        int32_t infoTotalH = 0;
+        int32_t maximumInfoScroll = 0;
         double infoScroll = 0.0;
-        if ( !information.empty() ) {
+        if ( hasTopInfo ) {
             draw3DSPanel( { 10, 10, 380, 220 }, title );
         }
         ImageRestorer infoBackground( display, 26, 52, 352, 156 );
         const auto drawInformation = [&]() {
-            if ( information.empty() ) {
+            if ( !hasTopInfo ) {
                 return;
             }
             infoBackground.restore();
+            if ( activeInfo.empty() ) {
+                return;
+            }
             const int32_t scrollPx = static_cast<int32_t>( std::lround( infoScroll ) );
             infoText.drawInRoi( infoRoi.x, infoRoi.y - scrollPx, infoRoi.width, display, infoRoi );
             if ( maximumInfoScroll > 0 ) {
                 draw3DSScrollbar( display, { 370, infoRoi.y, 6, infoRoi.height }, scrollPx, maximumInfoScroll, infoRoi.height, infoTotalH );
             }
         };
-        drawInformation();
 
         draw3DSPanel( { 0, 240, 320, 240 }, title );
 
@@ -496,6 +501,21 @@ namespace fheroes2
         };
         ensureSelectedVisible( selectedIndex );
         double currentScroll = targetScroll;
+        int lastDrawnInfoScroll = -1;
+        const auto updateTopInfo = [&]() {
+            if ( !hasTopInfo ) {
+                return;
+            }
+            activeInfo = ( infoForIndex && selectedIndex >= 0 ) ? infoForIndex( selectedIndex ) : information;
+            infoText.set( activeInfo, FontType::normalWhite() );
+            infoTotalH = activeInfo.empty() ? 0 : infoText.height( infoRoi.width );
+            maximumInfoScroll = activeInfo.empty() ? 0 : std::max<int32_t>( 0, infoTotalH - infoRoi.height );
+            infoScroll = 0.0;
+            lastDrawnInfoScroll = -1;
+        };
+        updateTopInfo();
+        drawInformation();
+        lastDrawnInfoScroll = 0;
 
         ImageRestorer listBackground( display, listX, listY, 286, listH );
         Image listBuffer( listW, listH );
@@ -573,10 +593,10 @@ namespace fheroes2
         double dirRepeat = 0.0;
         bool touchTracking = false;
         bool touchMoved = false;
+        bool tappedAlreadySelected = false;
         int32_t touchStartY = 0;
         int32_t touchLastY = 0;
         int lastDrawnScroll = static_cast<int>( std::lround( currentScroll ) );
-        int lastDrawnInfoScroll = static_cast<int>( std::lround( infoScroll ) );
 
         auto & events = LocalEvent::Get();
         while ( events.HandleEvents() ) {
@@ -594,7 +614,16 @@ namespace fheroes2
             if ( cancel && ( down & ( KEY_B | KEY_SELECT ) ) ) {
                 return -1;
             }
+            if ( allowXAction && ( down & KEY_X ) ) {
+                if ( outSelectedIndex ) {
+                    *outSelectedIndex = selectedIndex;
+                }
+                return -2;
+            }
             if ( ( down & ( KEY_A | KEY_START ) ) && selectedIndex >= 0 && items[selectedIndex].isEnabled ) {
+                if ( outSelectedIndex ) {
+                    *outSelectedIndex = selectedIndex;
+                }
                 return selectedIndex;
             }
 
@@ -639,6 +668,10 @@ namespace fheroes2
                         if ( nextIdx != selectedIndex ) {
                             selectedIndex = nextIdx;
                             ensureSelectedVisible( selectedIndex );
+                            if ( infoForIndex ) {
+                                updateTopInfo();
+                                infoDirty = true;
+                            }
                             listDirty = true;
                         }
                         dirRepeat = ( dir == prevDir ) ? 0.13 : 0.0;
@@ -662,13 +695,19 @@ namespace fheroes2
                 if ( touchPt.x >= listX && touchPt.x < listX + listW && touchPt.y >= listY && touchPt.y < listY + listH ) {
                     touchTracking = true;
                     touchMoved = false;
+                    tappedAlreadySelected = false;
                     touchStartY = touchPt.y;
                     touchLastY = touchPt.y;
                     const int hit = hitTestItem( touchPt );
                     if ( hit >= 0 && items[hit].isEnabled ) {
                         pressedIndex = hit;
+                        tappedAlreadySelected = !infoForIndex || ( hit == selectedIndex );
                         if ( selectedIndex != hit ) {
                             selectedIndex = hit;
+                            if ( infoForIndex ) {
+                                updateTopInfo();
+                                infoDirty = true;
+                            }
                         }
                         listDirty = true;
                     }
@@ -697,13 +736,17 @@ namespace fheroes2
                     touchLastY = touchY;
                 }
                 else {
-                    const int releaseIdx = touchMoved ? -1 : pressedIndex;
+                    const int releaseIdx = ( !touchMoved && tappedAlreadySelected ) ? pressedIndex : -1;
                     touchTracking = false;
+                    tappedAlreadySelected = false;
                     if ( pressedIndex != -1 ) {
                         pressedIndex = -1;
                         listDirty = true;
                     }
                     if ( releaseIdx >= 0 && items[releaseIdx].isEnabled ) {
+                        if ( outSelectedIndex ) {
+                            *outSelectedIndex = releaseIdx;
+                        }
                         return releaseIdx;
                     }
                 }
@@ -713,13 +756,19 @@ namespace fheroes2
             if ( events.isMouseLeftButtonPressedInArea( { listX, listY, listW, listH } ) ) {
                 touchTracking = true;
                 touchMoved = false;
+                tappedAlreadySelected = false;
                 touchStartY = cursorPos.y;
                 touchLastY = cursorPos.y;
                 const int hit = hitTestItem( cursorPos );
                 if ( hit >= 0 && items[hit].isEnabled ) {
                     pressedIndex = hit;
+                    tappedAlreadySelected = !infoForIndex || ( hit == selectedIndex );
                     if ( selectedIndex != hit ) {
                         selectedIndex = hit;
+                        if ( infoForIndex ) {
+                            updateTopInfo();
+                            infoDirty = true;
+                        }
                     }
                     listDirty = true;
                 }
@@ -744,13 +793,17 @@ namespace fheroes2
                     touchLastY = cursorPos.y;
                 }
                 else {
-                    const int releaseIdx = touchMoved ? -1 : pressedIndex;
+                    const int releaseIdx = ( !touchMoved && tappedAlreadySelected ) ? pressedIndex : -1;
                     touchTracking = false;
+                    tappedAlreadySelected = false;
                     if ( pressedIndex != -1 ) {
                         pressedIndex = -1;
                         listDirty = true;
                     }
                     if ( releaseIdx >= 0 && items[releaseIdx].isEnabled ) {
+                        if ( outSelectedIndex ) {
+                            *outSelectedIndex = releaseIdx;
+                        }
                         return releaseIdx;
                     }
                 }

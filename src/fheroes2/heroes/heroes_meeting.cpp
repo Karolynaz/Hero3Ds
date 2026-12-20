@@ -58,6 +58,13 @@
 #include "ui_dialog.h"
 #include "ui_text.h"
 #include "ui_tool.h"
+#if defined( TARGET_NINTENDO_3DS )
+#include <array>
+
+#include "pal.h"
+#include "race.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -304,7 +311,385 @@ void Heroes::MeetingDialog( Heroes & otherHero )
 {
     fheroes2::Display & display = fheroes2::Display::instance();
 #if defined( TARGET_NINTENDO_3DS )
-    const fheroes2::Scope3DSCastleView meetingView3DS( true );
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeDialog( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        Cursor::Get().SetThemes( Cursor::POINTER );
+
+        const int32_t hero1ScoutAreaBonus = _bagArtifacts.getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::AREA_REVEAL_DISTANCE );
+        const int32_t hero2ScoutAreaBonus = otherHero.GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::AREA_REVEAL_DISTANCE );
+
+        std::string header( _( "%{name1} meets %{name2}" ) );
+        StringReplace( header, "%{name1}", GetName() );
+        StringReplace( header, "%{name2}", otherHero.GetName() );
+
+        const uint8_t colorDivider = fheroes2::GetColorId( 138, 98, 48 );
+        const uint8_t colorBorder = fheroes2::GetColorId( 118, 86, 46 );
+
+        const auto truncateToWidth = []( const std::string & src, const fheroes2::FontType font, const int32_t maxW ) -> std::string {
+            if ( fheroes2::Text( src, font ).width() <= maxW ) {
+                return src;
+            }
+            std::string trimmed = src;
+            while ( !trimmed.empty() && fheroes2::Text( trimmed + "...", font ).width() > maxW ) {
+                trimmed.pop_back();
+            }
+            return trimmed + "...";
+        };
+
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, header );
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 } );
+
+        fheroes2::ImageRestorer topContentRestorer( display, 12, 36, 376, 192 );
+        fheroes2::ImageRestorer tabsRestorer( display, 12, 252, 296, 22 );
+        fheroes2::ImageRestorer bottomBodyRestorer( display, 12, 276, 296, 194 );
+
+        SecondarySkillsBar secSkills1( *this, true, false, false );
+        secSkills1.setTableSize( { 4, 2 } );
+        secSkills1.setInBetweenItemsOffset( { 3, 2 } );
+        secSkills1.SetContent( _secondarySkills.ToVector() );
+        secSkills1.setRenderingOffset( { 34, 148 } );
+
+        SecondarySkillsBar secSkills2( otherHero, true, false, false );
+        secSkills2.setTableSize( { 4, 2 } );
+        secSkills2.setInBetweenItemsOffset( { 3, 2 } );
+        secSkills2.SetContent( otherHero.GetSecondarySkills().ToVector() );
+        secSkills2.setRenderingOffset( { 226, 148 } );
+
+        const auto drawHeroTopColumn = [&]( Heroes & hero, SecondarySkillsBar & secBar, const int32_t baseX ) {
+            const fheroes2::Sprite & portrait = hero.GetPortrait( PORT_MEDIUM );
+            hero.PortraitRedraw( baseX, 42, PORT_MEDIUM, display );
+            if ( !portrait.empty() ) {
+                fheroes2::DrawRect( display, { baseX - 1, 41, portrait.width() + 2, portrait.height() + 2 }, colorBorder );
+            }
+            const int32_t textX = baseX + 56;
+            const int32_t textW = 124;
+            fheroes2::Text( truncateToWidth( hero.GetName(), fheroes2::FontType::normalYellow(), textW ), fheroes2::FontType::normalYellow() )
+                .draw( textX, 42, textW, display );
+            const std::string lvLine = std::string( _( "Lv" ) ) + " " + std::to_string( hero.GetLevel() ) + " " + Race::String( hero.GetRace() );
+            fheroes2::Text( truncateToWidth( lvLine, fheroes2::FontType::smallWhite(), textW ), fheroes2::FontType::smallWhite() )
+                .draw( textX, 60, textW, display );
+            const std::string spLine = std::string( _( "SP" ) ) + ": " + std::to_string( hero.GetSpellPoints() ) + "/" + std::to_string( hero.GetMaxSpellPoints() );
+            fheroes2::Text( spLine, fheroes2::FontType::smallWhite() ).draw( textX, 74, textW, display );
+
+            const std::string lineAtkDef = std::string( _( "Atk" ) ) + " " + std::to_string( hero.GetAttack() ) + "   " + _( "Def" ) + " "
+                                           + std::to_string( hero.GetDefense() );
+            const std::string linePwrKnw = std::string( _( "Pwr" ) ) + " " + std::to_string( hero.GetPower() ) + "   " + _( "Knw" ) + " "
+                                           + std::to_string( hero.GetKnowledge() );
+            const std::string lineMorLck = std::string( _( "Morale" ) ) + ": " + std::to_string( hero.GetMorale() ) + "   " + _( "Luck" ) + ": "
+                                           + std::to_string( hero.GetLuck() );
+            fheroes2::Text( lineAtkDef, fheroes2::FontType::smallWhite() ).draw( baseX, 96, 178, display );
+            fheroes2::Text( linePwrKnw, fheroes2::FontType::smallWhite() ).draw( baseX, 111, 178, display );
+            fheroes2::Text( lineMorLck, fheroes2::FontType::smallWhite() ).draw( baseX, 126, 178, display );
+
+            secBar.SetContent( hero.GetSecondarySkills().ToVector() );
+            secBar.Redraw( display );
+        };
+
+        const auto redrawTop = [&]() {
+            topContentRestorer.restore();
+            fheroes2::DrawLine( display, { 200, 40 }, { 200, 224 }, colorDivider );
+            drawHeroTopColumn( *this, secSkills1, 16 );
+            drawHeroTopColumn( otherHero, secSkills2, 206 );
+        };
+
+        enum class MeetingTab
+        {
+            Armies,
+            Artifacts
+        };
+        MeetingTab activeTab = MeetingTab::Armies;
+
+        auto tabArmies = fheroes2::make3DSButton( _( "Armies" ), { 12, 252, 98, 22 } );
+        auto tabArtifacts = fheroes2::make3DSButton( _( "Artifacts" ), { 114, 252, 98, 22 } );
+        auto btnExit = fheroes2::make3DSButton( _( "Exit" ), { 216, 252, 92, 22 } );
+
+        fheroes2::Sprite tabArmDef, tabArmFoc, tabArmPrs, tabArmDis;
+        fheroes2::Sprite tabArtDef, tabArtFoc, tabArtPrs, tabArtDis;
+        fheroes2::make3DSButtonSprites( _( "Armies" ), 98, 22, tabArmDef, tabArmFoc, tabArmPrs, tabArmDis );
+        fheroes2::make3DSButtonSprites( _( "Artifacts" ), 98, 22, tabArtDef, tabArtFoc, tabArtPrs, tabArtDis );
+
+        ArmyBar selectArmy1( &GetArmy(), true, false, false, true );
+        selectArmy1.setTableSize( { 5, 1 } );
+        selectArmy1.setInBetweenItemsOffset( { 9, 0 } );
+        selectArmy1.setRenderingOffset( { 34, 294 } );
+
+        ArmyBar selectArmy2( &otherHero.GetArmy(), true, false, false, true );
+        selectArmy2.setTableSize( { 5, 1 } );
+        selectArmy2.setInBetweenItemsOffset( { 9, 0 } );
+        selectArmy2.setRenderingOffset( { 34, 386 } );
+
+        ArtifactsBar selectArtifacts1( this, true, false, false, false, nullptr );
+        selectArtifacts1.setTableSize( { 7, 2 } );
+        selectArtifacts1.setInBetweenItemsOffset( { 6, 1 } );
+        selectArtifacts1.SetContent( GetBagArtifacts() );
+        selectArtifacts1.setRenderingOffset( { 23, 289 } );
+
+        ArtifactsBar selectArtifacts2( &otherHero, true, false, false, false, nullptr );
+        selectArtifacts2.setTableSize( { 7, 2 } );
+        selectArtifacts2.setInBetweenItemsOffset( { 6, 1 } );
+        selectArtifacts2.SetContent( otherHero.GetBagArtifacts() );
+        selectArtifacts2.setRenderingOffset( { 23, 397 } );
+
+        auto btnMoveTo2 = fheroes2::make3DSButton( "All ->", { 14, 343, 88, 22 } );
+        auto btnSwap = fheroes2::make3DSButton( _( "Swap" ), { 112, 343, 96, 22 } );
+        auto btnMoveTo1 = fheroes2::make3DSButton( "<- All", { 218, 343, 88, 22 } );
+        auto btnHero1 = fheroes2::make3DSButton( truncateToWidth( GetName(), fheroes2::FontType::normalWhite(), 126 ), { 14, 438, 140, 26 } );
+        auto btnHero2 = fheroes2::make3DSButton( truncateToWidth( otherHero.GetName(), fheroes2::FontType::normalWhite(), 126 ), { 166, 438, 140, 26 } );
+
+        auto btnArtTo2 = fheroes2::make3DSButton( "All ->", { 14, 362, 88, 20 } );
+        auto btnArtSwap = fheroes2::make3DSButton( _( "Swap" ), { 112, 362, 96, 20 } );
+        auto btnArtTo1 = fheroes2::make3DSButton( "<- All", { 218, 362, 88, 20 } );
+
+        std::array<uint8_t, 10> armyCellIds{};
+        std::array<uint8_t, 28> artCellIds{};
+
+        const auto unregisterTabButtons = [&]() {
+            for ( const auto & id : armyCellIds ) {
+                fheroes2::unregister3DSDialogButton( &id );
+            }
+            for ( const auto & id : artCellIds ) {
+                fheroes2::unregister3DSDialogButton( &id );
+            }
+            fheroes2::unregister3DSDialogButton( &btnMoveTo2 );
+            fheroes2::unregister3DSDialogButton( &btnSwap );
+            fheroes2::unregister3DSDialogButton( &btnMoveTo1 );
+            fheroes2::unregister3DSDialogButton( &btnHero1 );
+            fheroes2::unregister3DSDialogButton( &btnHero2 );
+            fheroes2::unregister3DSDialogButton( &btnArtTo2 );
+            fheroes2::unregister3DSDialogButton( &btnArtSwap );
+            fheroes2::unregister3DSDialogButton( &btnArtTo1 );
+        };
+
+        const auto registerActiveTabButtons = [&]() {
+            unregisterTabButtons();
+            if ( activeTab == MeetingTab::Armies ) {
+                for ( size_t i = 0; i < 5; ++i ) {
+                    fheroes2::register3DSDialogButton( &armyCellIds[i], { 34 + static_cast<int32_t>( i ) * 52, 294, 43, 43 }, true );
+                    fheroes2::register3DSDialogButton( &armyCellIds[5 + i], { 34 + static_cast<int32_t>( i ) * 52, 386, 43, 43 }, true );
+                }
+                fheroes2::register3DSDialogButton( &btnMoveTo2, btnMoveTo2.area(), true );
+                fheroes2::register3DSDialogButton( &btnSwap, btnSwap.area(), true );
+                fheroes2::register3DSDialogButton( &btnMoveTo1, btnMoveTo1.area(), true );
+                fheroes2::register3DSDialogButton( &btnHero1, btnHero1.area(), true );
+                fheroes2::register3DSDialogButton( &btnHero2, btnHero2.area(), true );
+            }
+            else {
+                for ( size_t i = 0; i < 14; ++i ) {
+                    const int32_t cx = 23 + static_cast<int32_t>( i % 7 ) * 40;
+                    const int32_t cy1 = 289 + static_cast<int32_t>( i / 7 ) * 35;
+                    const int32_t cy2 = 397 + static_cast<int32_t>( i / 7 ) * 35;
+                    fheroes2::register3DSDialogButton( &artCellIds[i], { cx, cy1, 34, 34 }, true );
+                    fheroes2::register3DSDialogButton( &artCellIds[14 + i], { cx, cy2, 34, 34 }, true );
+                }
+                fheroes2::register3DSDialogButton( &btnArtTo2, btnArtTo2.area(), true );
+                fheroes2::register3DSDialogButton( &btnArtSwap, btnArtSwap.area(), true );
+                fheroes2::register3DSDialogButton( &btnArtTo1, btnArtTo1.area(), true );
+            }
+        };
+
+        const auto redrawTabs = [&]() {
+            tabsRestorer.restore();
+            const fheroes2::Sprite & armSpr = ( activeTab == MeetingTab::Armies ) ? tabArmFoc : tabArmDef;
+            const fheroes2::Sprite & artSpr = ( activeTab == MeetingTab::Artifacts ) ? tabArtFoc : tabArtDef;
+            fheroes2::Copy( armSpr, 0, 0, display, 12, 252, 98, 22 );
+            fheroes2::Copy( artSpr, 0, 0, display, 114, 252, 98, 22 );
+            btnExit.draw();
+        };
+
+        const auto redrawBottomBody = [&]() {
+            bottomBodyRestorer.restore();
+            if ( activeTab == MeetingTab::Armies ) {
+                fheroes2::Text( truncateToWidth( GetName(), fheroes2::FontType::smallYellow(), 290 ), fheroes2::FontType::smallYellow() )
+                    .draw( 16, 279, 290, display );
+                selectArmy1.Redraw( display );
+                btnMoveTo2.draw();
+                btnSwap.draw();
+                btnMoveTo1.draw();
+                fheroes2::Text( truncateToWidth( otherHero.GetName(), fheroes2::FontType::smallYellow(), 290 ), fheroes2::FontType::smallYellow() )
+                    .draw( 16, 371, 290, display );
+                selectArmy2.Redraw( display );
+                btnHero1.draw();
+                btnHero2.draw();
+            }
+            else {
+                fheroes2::Text( truncateToWidth( GetName(), fheroes2::FontType::smallYellow(), 290 ), fheroes2::FontType::smallYellow() )
+                    .draw( 16, 276, 290, display );
+                selectArtifacts1.Redraw( display );
+                btnArtTo2.draw();
+                btnArtSwap.draw();
+                btnArtTo1.draw();
+                fheroes2::Text( truncateToWidth( otherHero.GetName(), fheroes2::FontType::smallYellow(), 290 ), fheroes2::FontType::smallYellow() )
+                    .draw( 16, 384, 290, display );
+                selectArtifacts2.Redraw( display );
+            }
+        };
+
+        const auto handleAssembledArtifacts = [&]() {
+            std::set<ArtifactSetData> assembledArtifacts = _bagArtifacts.assembleArtifactSetIfPossible();
+            std::set<ArtifactSetData> otherAssembled = otherHero._bagArtifacts.assembleArtifactSetIfPossible();
+            assembledArtifacts.merge( otherAssembled );
+            std::for_each( assembledArtifacts.begin(), assembledArtifacts.end(), Dialog::ArtifactSetAssembled );
+        };
+
+        redrawTop();
+        redrawTabs();
+        redrawBottomBody();
+        registerActiveTabButtons();
+        fheroes2::register3DSDialogButton( &tabArmies, tabArmies.area(), true );
+        fheroes2::register3DSDialogButton( &tabArtifacts, tabArtifacts.area(), true );
+        fheroes2::register3DSDialogButton( &btnExit, btnExit.area(), true );
+        fheroes2::set3DSDialogFocus( &btnExit );
+        const void * lastFocus = fheroes2::get3DSDialogFocus();
+        display.render();
+
+        LocalEvent & le = LocalEvent::Get();
+        while ( le.HandleEvents() ) {
+            const std::array<const fheroes2::ButtonBase *, 3> topBtns{ &tabArmies, &tabArtifacts, &btnExit };
+            fheroes2::sync3DSDialogFocus( lastFocus, topBtns.data(), topBtns.size() );
+            btnExit.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnExit.area() ) );
+
+            if ( le.MouseClickLeft( btnExit.area() ) || Game::HotKeyCloseWindow() ) {
+                break;
+            }
+            if ( le.MouseClickLeft( tabArmies.area() ) && activeTab != MeetingTab::Armies ) {
+                selectArtifacts1.ResetSelected();
+                selectArtifacts2.ResetSelected();
+                activeTab = MeetingTab::Armies;
+                registerActiveTabButtons();
+                redrawTabs();
+                redrawBottomBody();
+                display.render();
+                continue;
+            }
+            if ( le.MouseClickLeft( tabArtifacts.area() ) && activeTab != MeetingTab::Artifacts ) {
+                selectArmy1.ResetSelected();
+                selectArmy2.ResetSelected();
+                activeTab = MeetingTab::Artifacts;
+                registerActiveTabButtons();
+                redrawTabs();
+                redrawBottomBody();
+                display.render();
+                continue;
+            }
+
+            if ( activeTab == MeetingTab::Armies ) {
+                btnMoveTo2.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnMoveTo2.area() ) );
+                btnSwap.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnSwap.area() ) );
+                btnMoveTo1.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnMoveTo1.area() ) );
+                btnHero1.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnHero1.area() ) );
+                btnHero2.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnHero2.area() ) );
+
+                if ( ( le.isMouseCursorPosInArea( selectArmy1.GetArea() ) && selectArmy1.QueueEventProcessing( selectArmy2 ) )
+                     || ( le.isMouseCursorPosInArea( selectArmy2.GetArea() ) && selectArmy2.QueueEventProcessing( selectArmy1 ) ) ) {
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnMoveTo2.area() ) ) {
+                    const ArmyTroop * keep = selectArmy1.isSelected() ? selectArmy1.GetSelectedItem()
+                                             : ( selectArmy2.isSelected() ? selectArmy2.GetSelectedItem() : nullptr );
+                    otherHero.GetArmy().MoveTroops( GetArmy(), keep ? keep->GetID() : Monster::UNKNOWN );
+                    selectArmy1.ResetSelected();
+                    selectArmy2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnMoveTo1.area() ) ) {
+                    const ArmyTroop * keep = selectArmy1.isSelected() ? selectArmy1.GetSelectedItem()
+                                             : ( selectArmy2.isSelected() ? selectArmy2.GetSelectedItem() : nullptr );
+                    GetArmy().MoveTroops( otherHero.GetArmy(), keep ? keep->GetID() : Monster::UNKNOWN );
+                    selectArmy1.ResetSelected();
+                    selectArmy2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnSwap.area() ) ) {
+                    GetArmy().SwapTroops( otherHero.GetArmy() );
+                    selectArmy1.ResetSelected();
+                    selectArmy2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnHero1.area() ) || le.MouseClickLeft( btnHero2.area() ) ) {
+                    Heroes & target = le.isMouseCursorPosInArea( btnHero1.area() ) ? *this : otherHero;
+                    selectArmy1.ResetSelected();
+                    selectArmy2.ResetSelected();
+                    Game::OpenHeroesDialog( target, false, true, true );
+                    fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, header );
+                    fheroes2::draw3DSPanel( { 0, 240, 320, 240 } );
+                    redrawTop();
+                    redrawTabs();
+                    redrawBottomBody();
+                    display.render();
+                }
+            }
+            else {
+                btnArtTo2.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnArtTo2.area() ) );
+                btnArtSwap.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnArtSwap.area() ) );
+                btnArtTo1.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( btnArtTo1.area() ) );
+
+                if ( ( le.isMouseCursorPosInArea( selectArtifacts1.GetArea() ) && selectArtifacts1.QueueEventProcessing( selectArtifacts2 ) )
+                     || ( le.isMouseCursorPosInArea( selectArtifacts2.GetArea() ) && selectArtifacts2.QueueEventProcessing( selectArtifacts1 ) ) ) {
+                    handleAssembledArtifacts();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnArtTo2.area() ) ) {
+                    moveArtifacts( GetBagArtifacts(), otherHero.GetBagArtifacts() );
+                    handleAssembledArtifacts();
+                    selectArtifacts1.ResetSelected();
+                    selectArtifacts2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnArtTo1.area() ) ) {
+                    moveArtifacts( otherHero.GetBagArtifacts(), GetBagArtifacts() );
+                    handleAssembledArtifacts();
+                    selectArtifacts1.ResetSelected();
+                    selectArtifacts2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+                else if ( le.MouseClickLeft( btnArtSwap.area() ) ) {
+                    ::swapArtifacts( GetBagArtifacts(), otherHero.GetBagArtifacts() );
+                    handleAssembledArtifacts();
+                    selectArtifacts1.ResetSelected();
+                    selectArtifacts2.ResetSelected();
+                    redrawTop();
+                    redrawBottomBody();
+                    display.render();
+                }
+            }
+        }
+
+        selectArmy1.ResetSelected();
+        selectArmy2.ResetSelected();
+        selectArtifacts1.ResetSelected();
+        selectArtifacts2.ResetSelected();
+        unregisterTabButtons();
+        fheroes2::unregister3DSDialogButton( &tabArmies );
+        fheroes2::unregister3DSDialogButton( &tabArtifacts );
+        fheroes2::unregister3DSDialogButton( &btnExit );
+
+        if ( hero1ScoutAreaBonus < _bagArtifacts.getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::AREA_REVEAL_DISTANCE ) ) {
+            Scout( GetIndex() );
+            ScoutRadar();
+        }
+        if ( hero2ScoutAreaBonus < otherHero.GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::AREA_REVEAL_DISTANCE ) ) {
+            otherHero.Scout( otherHero.GetIndex() );
+            otherHero.ScoutRadar();
+        }
+        return;
+    }
 #endif
 
     // Set the cursor image. This dialog is called after hero's move and does not require a cursor restorer:

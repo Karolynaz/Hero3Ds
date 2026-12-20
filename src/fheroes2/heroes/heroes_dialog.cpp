@@ -81,14 +81,24 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
 {
 #if defined( TARGET_NINTENDO_3DS )
     if ( !isEditor ) {
-        const fheroes2::Scope3DSNativeDialog nativeDialog( true );
-        Cursor::Get().SetThemes( Cursor::POINTER );
         auto & display = fheroes2::Display::instance();
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeDialog( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        Cursor::Get().SetThemes( Cursor::POINTER );
         fheroes2::draw3DSPanel( { 10, 10, 380, 220 }, GetName() );
         fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Hero" ) );
+        const fheroes2::Sprite & bigPortrait = GetPortrait( PORT_BIG );
         PortraitRedraw( 28, 45, PORT_BIG, display );
+        if ( !bigPortrait.empty() ) {
+            fheroes2::DrawRect( display, { 27, 44, bigPortrait.width() + 2, bigPortrait.height() + 2 }, fheroes2::GetColorId( 118, 86, 46 ) );
+        }
+        fheroes2::ImageRestorer statsRestorer( display, 140, 44, 232, 98 );
+        fheroes2::ImageRestorer levelRestorer( display, 26, 142, 348, 22 );
+        fheroes2::ImageRestorer traitsRestorer( display, 26, 206, 348, 20 );
         const auto drawStats = [&]() {
-            fheroes2::Fill( display, 140, 44, 230, 100, fheroes2::GetColorId( 0x51, 0x31, 0x18 ) );
+            statsRestorer.restore();
             const std::array<std::string, 4> stats{ std::string( _( "Attack" ) ) + ": " + std::to_string( GetAttack() ),
                                                     std::string( _( "Defense" ) ) + ": " + std::to_string( GetDefense() ),
                                                     std::string( _( "Spell Power" ) ) + ": " + std::to_string( GetPower() ),
@@ -96,13 +106,13 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             for ( size_t index = 0; index < stats.size(); ++index ) {
                 fheroes2::Text( stats[index], fheroes2::FontType::normalWhite() ).draw( 144, 46 + static_cast<int32_t>( index ) * 22, 220, display );
             }
-            fheroes2::Fill( display, 26, 142, 348, 22, fheroes2::GetColorId( 0x51, 0x31, 0x18 ) );
+            levelRestorer.restore();
             const std::string points = std::string( _( "Spell Points" ) ) + ": " + std::to_string( GetSpellPoints() ) + "/" + std::to_string( GetMaxSpellPoints() );
             fheroes2::Text( std::string( _( "Level" ) ) + ": " + std::to_string( GetLevel() ), fheroes2::FontType::normalWhite() ).draw( 28, 144, 110, display );
             fheroes2::Text( points, fheroes2::FontType::normalWhite() ).draw( 144, 144, 228, display );
-            fheroes2::Fill( display, 26, 208, 348, 18, fheroes2::GetColorId( 0x51, 0x31, 0x18 ) );
+            traitsRestorer.restore();
             const std::string traits = std::string( _( "Morale" ) ) + ": " + std::to_string( GetMorale() ) + "   " + _( "Luck" ) + ": " + std::to_string( GetLuck() );
-            fheroes2::Text( traits, fheroes2::FontType::normalWhite() ).draw( 28, 210, 344, display );
+            fheroes2::Text( traits, fheroes2::FontType::normalWhite() ).draw( 28, 208, 344, display );
         };
         drawStats();
         SecondarySkillsBar secondarySkills( *this, true, false, false );
@@ -135,11 +145,11 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             fheroes2::register3DSDialogButton( &cellIds[5 + index], { 20 + static_cast<int32_t>( index % 7 ) * 41, 339 + static_cast<int32_t>( index / 7 ) * 39, 34, 34 },
                                                true );
         }
-        auto previous = fheroes2::make3DSButton( _( "Prev" ), { 4, 442, 54, 32 } );
-        auto next = fheroes2::make3DSButton( _( "Next" ), { 62, 442, 54, 32 } );
-        auto skills = fheroes2::make3DSButton( _( "Skills" ), { 120, 442, 58, 32 } );
-        auto dismiss = fheroes2::make3DSButton( _( "Dismiss" ), { 182, 442, 78, 32 } );
-        auto exit = fheroes2::make3DSButton( _( "Exit" ), { 264, 442, 52, 32 } );
+        auto previous = fheroes2::make3DSButton( _( "Prev" ), { 12, 442, 52, 26 } );
+        auto next = fheroes2::make3DSButton( _( "Next" ), { 68, 442, 52, 26 } );
+        auto skills = fheroes2::make3DSButton( _( "Skills" ), { 124, 442, 58, 26 } );
+        auto dismiss = fheroes2::make3DSButton( _( "Dismiss" ), { 186, 442, 66, 26 } );
+        auto exit = fheroes2::make3DSButton( _( "Exit" ), { 256, 442, 52, 26 } );
         if ( readonly || disableSwitch || GetKingdom().GetHeroes().size() < 2 ) {
             previous.disable();
             next.disable();
@@ -196,9 +206,16 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             for ( const auto & entry : entries ) {
                 menuLabels.push_back( entry.label );
             }
+            const auto infoForSkill = [&]( const int idx ) -> std::string {
+                if ( idx < 0 || static_cast<size_t>( idx ) >= entries.size() ) {
+                    return {};
+                }
+                const auto & entry = entries[static_cast<size_t>( idx )];
+                return entry.title + "\n\n" + entry.description + "\n\n" + _( "L/R: Scroll   B: Back" );
+            };
             int selection = 0;
             while ( true ) {
-                selection = fheroes2::show3DSMenu( GetName(), menuLabels, {}, true, _( "Select a skill or trait to inspect its details." ), selection );
+                selection = fheroes2::show3DSMenu( GetName(), menuLabels, {}, true, {}, selection, infoForSkill );
                 if ( selection < 0 || static_cast<size_t>( selection ) >= entries.size() ) {
                     break;
                 }
