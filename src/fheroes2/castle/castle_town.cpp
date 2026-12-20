@@ -984,7 +984,7 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
         };
 
         auto rebuildContentBuffer = [&]() {
-            tileStoneBackground3DS( contentBuffer, { 0, 0, kTopWidth3DS, contentHeight }, isEvil );
+            fheroes2::Fill( contentBuffer, 0, 0, kTopWidth3DS, contentHeight, fheroes2::GetColorId( 32, 22, 15 ) );
             for ( const auto & hdr : headers ) {
                 drawGroupHeader3DS( contentBuffer, hdr.y, hdr.title );
             }
@@ -999,6 +999,11 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             fheroes2::Image topView = fheroes2::Crop( display, 0, 0, kTopWidth3DS, kTopHeight3DS );
             drawScrollFade3DS( topView, curScrollY > 0, curScrollY < maxScrollY );
             fheroes2::Copy( topView, 0, 0, display, 0, 0, kTopWidth3DS, kTopHeight3DS );
+            if ( maxScrollY > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 392, 8, 5, 224 }, curScrollY, maxScrollY, kTopHeight3DS, contentHeight );
+            }
+            fheroes2::DrawRect( display, { 0, 0, kTopWidth3DS, kTopHeight3DS }, fheroes2::GetColorId( 138, 98, 48 ) );
+            fheroes2::DrawRect( display, { 1, 1, kTopWidth3DS - 2, kTopHeight3DS - 2 }, fheroes2::GetColorId( 68, 44, 22 ) );
         };
 
         Kingdom & kingdom = GetKingdom();

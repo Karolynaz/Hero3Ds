@@ -433,15 +433,15 @@ void Heroes::MeetingDialog( Heroes & otherHero )
         selectArtifacts2.SetContent( otherHero.GetBagArtifacts() );
         selectArtifacts2.setRenderingOffset( { 23, 397 } );
 
-        auto btnMoveTo2 = fheroes2::make3DSButton( "All ->", { 14, 343, 88, 22 } );
+        auto btnMoveTo2 = fheroes2::make3DSButton( _( "Give All" ), { 14, 343, 88, 22 } );
         auto btnSwap = fheroes2::make3DSButton( _( "Swap" ), { 112, 343, 96, 22 } );
-        auto btnMoveTo1 = fheroes2::make3DSButton( "<- All", { 218, 343, 88, 22 } );
+        auto btnMoveTo1 = fheroes2::make3DSButton( _( "Take All" ), { 218, 343, 88, 22 } );
         auto btnHero1 = fheroes2::make3DSButton( truncateToWidth( GetName(), fheroes2::FontType::normalWhite(), 126 ), { 14, 438, 140, 26 } );
         auto btnHero2 = fheroes2::make3DSButton( truncateToWidth( otherHero.GetName(), fheroes2::FontType::normalWhite(), 126 ), { 166, 438, 140, 26 } );
 
-        auto btnArtTo2 = fheroes2::make3DSButton( "All ->", { 14, 362, 88, 20 } );
+        auto btnArtTo2 = fheroes2::make3DSButton( _( "Give All" ), { 14, 362, 88, 20 } );
         auto btnArtSwap = fheroes2::make3DSButton( _( "Swap" ), { 112, 362, 96, 20 } );
-        auto btnArtTo1 = fheroes2::make3DSButton( "<- All", { 218, 362, 88, 20 } );
+        auto btnArtTo1 = fheroes2::make3DSButton( _( "Take All" ), { 218, 362, 88, 20 } );
 
         std::array<uint8_t, 10> armyCellIds{};
         std::array<uint8_t, 28> artCellIds{};

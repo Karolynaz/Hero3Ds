@@ -222,16 +222,10 @@ void Castle::_openWell()
                 fheroes2::RandomMonsterAnimation( castleMonster[2], false ), fheroes2::RandomMonsterAnimation( castleMonster[3], false ),
                 fheroes2::RandomMonsterAnimation( castleMonster[4], false ), fheroes2::RandomMonsterAnimation( castleMonster[5], false ) };
 
-        const fheroes2::Sprite & stoneTile = Assets::getImage( isEvil ? ICN::STONEBAK_EVIL : ICN::STONEBAK, 0 );
         fheroes2::Image topBg( 400, 240 );
         topBg.reset();
-        for ( int32_t y = 0; y < 240; y += stoneTile.height() ) {
-            const int32_t h = std::min<int32_t>( stoneTile.height(), 240 - y );
-            for ( int32_t x = 0; x < 400; x += stoneTile.width() ) {
-                const int32_t w = std::min<int32_t>( stoneTile.width(), 400 - x );
-                fheroes2::Copy( stoneTile, 0, 0, topBg, x, y, w, h );
-            }
-        }
+        fheroes2::draw3DSPanelTo( topBg, { 0, 0, 400, 240 } );
+        (void)isEvil;
 
         size_t selectedIdx = 0;
         for ( size_t i = 0; i < maxNumOfDwellings; ++i ) {
@@ -244,7 +238,7 @@ void Castle::_openWell()
         const auto cardRectFor = []( const size_t idx ) -> fheroes2::Rect {
             const int32_t col = static_cast<int32_t>( idx % 3 );
             const int32_t row = static_cast<int32_t>( idx / 3 );
-            return { 7 + col * 131, 8 + row * 116, 124, 108 };
+            return { 13 + col * 126, 13 + row * 109, 122, 105 };
         };
 
         auto dwellingGrowth = [&]( const size_t idx ) -> uint32_t {
@@ -281,7 +275,7 @@ void Castle::_openWell()
 
                 // Creature animated sprite centered
                 const fheroes2::Sprite & monSpr = Assets::getImage( monsterAnimInfo[i].icnFile(), monsterAnimInfo[i].frameId() );
-                fheroes2::drawFittedSprite3DS( monSpr, display, { card.x + 6, card.y + 19, card.width - 12, 66 } );
+                fheroes2::drawFittedSprite3DS( monSpr, display, { card.x + 6, card.y + 19, card.width - 12, 63 } );
                 if ( advanceAnim ) {
                     monsterAnimInfo[i].increment();
                 }
@@ -337,8 +331,8 @@ void Castle::_openWell()
             const bool built = ( _constructedBuildings & castleDwellings[selectedIdx] ) != 0;
 
             const fheroes2::Rect box( 16, 269, 288, 108 );
-            fheroes2::Fill( display, box.x, box.y, box.width, box.height, fheroes2::GetColorId( 0x24, 0x14, 0x0A ) );
-            fheroes2::DrawRect( display, box, fheroes2::GetColorId( 0xC0, 0x94, 0x34 ) );
+            fheroes2::Fill( display, box.x, box.y, box.width, box.height, fheroes2::GetColorId( 24, 18, 12 ) );
+            fheroes2::DrawRect( display, box, fheroes2::GetColorId( 118, 86, 46 ) );
 
             const fheroes2::Text monTitle( mon.GetMultiName(), fheroes2::FontType::normalYellow() );
             monTitle.draw( box.x + ( box.width - monTitle.width() ) / 2, box.y + 6, display );

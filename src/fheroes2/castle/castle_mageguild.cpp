@@ -45,6 +45,9 @@
 #include "screen.h"
 #include "settings.h"
 #include "spell.h"
+#if defined( TARGET_NINTENDO_3DS )
+#include "spell_info.h"
+#endif
 #include "spell_storage.h"
 #include "statusbar.h"
 #include "timing.h"
@@ -89,27 +92,21 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
             SpellStorage spells = GetMageGuild().GetSpells( guildLevel, hasLibrary, spellsLevel );
             spells.resize( count, Spell::NONE );
 
-            const int32_t rowY = 25 + static_cast<int32_t>( lv ) * 42;
-            const int32_t cardW = ( count > 0 ) ? std::min<int32_t>( 86, ( 354 - ( count - 1 ) * 3 ) / count ) : 86;
+            const int32_t rowY = 30 + static_cast<int32_t>( lv ) * 39;
+            const int32_t cardW = ( count > 0 ) ? std::min<int32_t>( 82, ( 340 - ( count - 1 ) * 3 ) / count ) : 82;
             for ( int32_t c = 0; c < count; ++c ) {
-                const int32_t cx = 40 + c * ( cardW + 3 );
-                levelSlots[lv].push_back( { spellsLevel, spells[c], { cx, rowY, cardW, 38 } } );
+                const int32_t cx = 46 + c * ( cardW + 3 );
+                levelSlots[lv].push_back( { spellsLevel, spells[c], { cx, rowY, cardW, 36 } } );
             }
         }
 
         size_t selRow = 0;
         size_t selCol = 0;
 
-        const fheroes2::Sprite & stoneTile = Assets::getImage( isEvil ? ICN::STONEBAK_EVIL : ICN::STONEBAK, 0 );
+        (void)isEvil;
         fheroes2::Image topBg( 400, 240 );
         topBg.reset();
-        for ( int32_t y = 0; y < 240; y += stoneTile.height() ) {
-            const int32_t h = std::min<int32_t>( stoneTile.height(), 240 - y );
-            for ( int32_t x = 0; x < 400; x += stoneTile.width() ) {
-                const int32_t w = std::min<int32_t>( stoneTile.width(), 400 - x );
-                fheroes2::Copy( stoneTile, 0, 0, topBg, x, y, w, h );
-            }
-        }
+        fheroes2::draw3DSPanelTo( topBg, { 0, 0, 400, 240 } );
 
         auto renderTopGuild = [&]() {
             fheroes2::Copy( topBg, 0, 0, display, 0, 0, 400, 240 );
@@ -121,28 +118,28 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
                 topTitle += _( "Library" );
             }
             const fheroes2::Text hdrTxt( topTitle, fheroes2::FontType::normalYellow() );
-            hdrTxt.draw( 8, 5, display );
+            hdrTxt.draw( 16, 11, display );
 
             if ( canSwitchCastles ) {
                 const fheroes2::Text lrHint( _( "L/R: Town" ), fheroes2::FontType::smallWhite() );
-                lrHint.draw( 392 - lrHint.width(), 8, display );
+                lrHint.draw( 384 - lrHint.width(), 13, display );
             }
 
-            const uint8_t cardBg = fheroes2::GetColorId( 0x28, 0x16, 0x0C );
-            const uint8_t lockedBg = fheroes2::GetColorId( 0x1A, 0x10, 0x08 );
+            const uint8_t cardBg = fheroes2::GetColorId( 24, 18, 12 );
+            const uint8_t lockedBg = fheroes2::GetColorId( 18, 13, 9 );
             const uint8_t brightGold = fheroes2::GetColorId( 0xFF, 0xEA, 0x40 );
-            const uint8_t warmGold = fheroes2::GetColorId( 0xC0, 0x94, 0x34 );
-            const uint8_t darkFrame = fheroes2::GetColorId( 0x16, 0x0C, 0x06 );
+            const uint8_t warmGold = fheroes2::GetColorId( 118, 86, 46 );
+            const uint8_t darkFrame = fheroes2::GetColorId( 54, 38, 22 );
 
             for ( size_t lv = 0; lv < 5; ++lv ) {
-                const int32_t rowY = 25 + static_cast<int32_t>( lv ) * 42;
+                const int32_t rowY = 30 + static_cast<int32_t>( lv ) * 39;
                 const bool unlocked = static_cast<int32_t>( lv ) + 1 <= guildLevel;
 
                 // Level label badge
-                fheroes2::Fill( display, 6, rowY, 30, 38, unlocked ? fheroes2::GetColorId( 0x34, 0x1E, 0x10 ) : lockedBg );
-                fheroes2::DrawRect( display, { 6, rowY, 30, 38 }, unlocked ? warmGold : darkFrame );
+                fheroes2::Fill( display, 14, rowY, 28, 36, unlocked ? fheroes2::GetColorId( 44, 28, 16 ) : lockedBg );
+                fheroes2::DrawRect( display, { 14, rowY, 28, 36 }, unlocked ? warmGold : darkFrame );
                 const fheroes2::Text lvTxt( "Lv." + std::to_string( lv + 1 ), unlocked ? fheroes2::FontType::smallYellow() : fheroes2::FontType::smallWhite() );
-                lvTxt.draw( 6 + ( 30 - lvTxt.width() ) / 2, rowY + 14, display );
+                lvTxt.draw( 14 + ( 28 - lvTxt.width() ) / 2, rowY + 13, display );
 
                 const auto & row = levelSlots[lv];
                 for ( size_t c = 0; c < row.size(); ++c ) {
@@ -155,7 +152,7 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
                     if ( hasSpell ) {
                         const fheroes2::Sprite & spSpr = Assets::getImage( ICN::SPELLS, slot.spell.IndexSprite() );
                         if ( !spSpr.empty() && spSpr.width() > 0 && spSpr.height() > 0 ) {
-                            const int32_t iconMax = 26;
+                            const int32_t iconMax = 24;
                             const double scale = std::min( static_cast<double>( iconMax ) / spSpr.width(), static_cast<double>( iconMax ) / spSpr.height() );
                             const int32_t dw = std::max<int32_t>( 1, static_cast<int32_t>( spSpr.width() * scale ) );
                             const int32_t dh = std::max<int32_t>( 1, static_cast<int32_t>( spSpr.height() * scale ) );
@@ -165,8 +162,8 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
                             fheroes2::Blit( scaled, display, slot.rect.x + 3 + ( iconMax - dw ) / 2, slot.rect.y + 6 + ( iconMax - dh ) / 2 );
                         }
 
-                        const int32_t nameX = slot.rect.x + 31;
-                        const int32_t nameW = std::max<int32_t>( 10, slot.rect.width - 34 );
+                        const int32_t nameX = slot.rect.x + 29;
+                        const int32_t nameW = std::max<int32_t>( 10, slot.rect.width - 31 );
                         const fheroes2::Text spName( slot.spell.GetName(), fheroes2::FontType::smallWhite() );
                         spName.drawInRoi( nameX, slot.rect.y + 5, nameW, display, { nameX, slot.rect.y + 3, nameW, slot.rect.height - 6 } );
                     }
@@ -224,7 +221,12 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
             }
             fheroes2::Copy( descBoxBg, 0, 0, display, descBoxRect.x, descBoxRect.y, descBoxRect.width, descBoxRect.height );
             const fheroes2::Text dTxt( activeDescStr, fheroes2::FontType::smallWhite() );
-            dTxt.drawInRoi( descBoxRect.x, descBoxRect.y - offsetY, descBoxRect.width, display, descBoxRect );
+            const int32_t textW = descMaxScroll > 0 ? ( descBoxRect.width - 8 ) : descBoxRect.width;
+            dTxt.drawInRoi( descBoxRect.x, descBoxRect.y - offsetY, textW, display, { descBoxRect.x, descBoxRect.y, textW, descBoxRect.height } );
+            if ( descMaxScroll > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { descBoxRect.x + descBoxRect.width - 6, descBoxRect.y, 6, descBoxRect.height }, offsetY, descMaxScroll,
+                                            descBoxRect.height, descBoxRect.height + descMaxScroll );
+            }
             descLastOffset = offsetY;
             return true;
         };
@@ -237,8 +239,8 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
             }
             cName.draw( ( 320 - cName.width() ) / 2, 250, display );
 
-            const uint8_t insetBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
-            const uint8_t insetGold = fheroes2::GetColorId( 0xC0, 0x94, 0x34 );
+            const uint8_t insetBg = fheroes2::GetColorId( 24, 18, 12 );
+            const uint8_t insetGold = fheroes2::GetColorId( 118, 86, 46 );
 
             const fheroes2::Rect box( 16, 268, 288, 112 );
             fheroes2::Fill( display, box.x, box.y, box.width, box.height, insetBg );
@@ -286,7 +288,7 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
                 const fheroes2::Text kindTxt( kind, fheroes2::FontType::smallWhite() );
                 kindTxt.draw( 84, 312, display );
 
-                activeDescStr = slot.spell.GetDescription();
+                activeDescStr = fheroes2::getSpellDescription( slot.spell, hero );
             }
             else {
                 std::string lockedMsg = _( "Requires Mage Guild, Level %{level}." );

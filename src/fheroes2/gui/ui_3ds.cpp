@@ -949,7 +949,7 @@ namespace fheroes2
             case 2:
                 show3DSMenu(
                     _( "Controls" ), { _( "Okay" ) }, {}, true,
-                    _( "Circle Pad: pointer / scroll text; D-pad: pan / menu; A: confirm; B: back; R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File.\nCastle: Circle Pad moves seamlessly between top buildings and bottom army slots; X Build, Y Well, L Town, Select Menu.\nBattle: 3D Depth Slider zooms view (1:1 to full field); L Side, X Spell, Y Skip, Select Menu." ) );
+                    _( "Circle Pad: pointer / scroll text; D-pad: pan / menu; A: confirm; B: back; R: inspect.\nWorld: Y Hero, L Town, X End Turn, Select File, ZL/L+A Move, ZR/L+Y Kingdom, L+X Spell, L+B Adventure, L+Select QuickSave.\nCastle: Circle Pad moves seamlessly between top buildings and bottom army slots; X Build, Y Well, L Town, Select Menu.\nBattle: 3D Depth Slider zooms view (1:1 to full field); Hold B Fine Aim; L Side, X Spell, Y Skip, Select Menu." ) );
                 break;
             case 3:
                 conf.switchToNextInterfaceType();

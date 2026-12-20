@@ -542,16 +542,13 @@ const Maps::FileInfo * Dialog::SelectScenario( MapsFileInfoList & all, const boo
                 }
                 const auto & map = all[indices[static_cast<size_t>( idx )]];
                 const std::string line2 = sizeLabel( map.width ) + " " + std::to_string( map.width ) + "x" + std::to_string( map.height ) + "   "
-                                          + Difficulty::String( map.difficulty );
-                const std::string line3 = std::string( _( "Players" ) ) + ": " + std::to_string( Color::Count( map.kingdomColors ) ) + "   "
-                                          + _( "Human" ) + ": " + std::to_string( Color::Count( map.colorsAvailableForHumans ) ) + "   "
-                                          + mapVersionLabel( map.version );
-                std::string hint = std::string( _( "A: Select" ) ) + "   " + _( "B: Back" );
+                                          + Difficulty::String( map.difficulty ) + "   " + mapVersionLabel( map.version );
+                std::string line3 = std::string( _( "Players" ) ) + ": " + std::to_string( Color::Count( map.kingdomColors ) ) + " ("
+                                    + std::to_string( Color::Count( map.colorsAvailableForHumans ) ) + "H)";
                 if ( hasMultipleSizes ) {
-                    hint += "   " + std::string( _( "X: Size" ) );
+                    line3 += "   " + std::string( _( "X: Size" ) );
                 }
-                hint += "   " + std::string( _( "L/R: Scroll" ) );
-                return map.name + "\n" + line2 + "\n" + line3 + "\n\n" + map.description + "\n\n" + hint;
+                return map.name + "\n" + line2 + "\n" + line3 + "\n\n" + map.description;
             };
             const std::string menuTitle = hasMultipleSizes ? ( std::string( _( "Select Map" ) ) + " (" + sizeLabel( activeFilter ) + ")" ) : std::string( _( "Select Map" ) );
             int outFocus = focus;

@@ -229,8 +229,9 @@ namespace EventProcessing
                     updateDisplay = true;
                 }
                 const auto prevPointer = _battlePointerPos;
-                _battlePointerPos.x = fheroes2::input3DS::cursorAxis( _battlePointerPos.x, circle.dx, elapsed, 400 );
-                _battlePointerPos.y = fheroes2::input3DS::cursorAxis( _battlePointerPos.y, -circle.dy, elapsed, 240 );
+                const double battleAimScale = ( held & KEY_B ) ? 0.32 : ( 1.0 - 0.35 * slider );
+                _battlePointerPos.x = fheroes2::input3DS::cursorAxis( _battlePointerPos.x, circle.dx, elapsed * battleAimScale, 400 );
+                _battlePointerPos.y = fheroes2::input3DS::cursorAxis( _battlePointerPos.y, -circle.dy, elapsed * battleAimScale, 240 );
                 if ( std::abs( _battlePointerPos.x - prevPointer.x ) > 0.25 || std::abs( _battlePointerPos.y - prevPointer.y ) > 0.25 ) {
                     updateDisplay = true;
                 }
@@ -422,25 +423,53 @@ namespace EventProcessing
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
                 }
             }
+            const bool adventureView = !nativeDialog && !battleView && !castleView && !castleSubView && !castleBuildView && fheroes2::is3DSAdventureLayout();
+            if ( !adventureView ) {
+                _advLChordUsed = false;
+            }
+            else if ( down & KEY_L ) {
+                _advLChordUsed = false;
+            }
             if ( !castleBuildView && !customDialogNav ) {
-                if ( down & KEY_A )
+                if ( ( down & KEY_A ) && !( adventureView && ( held & KEY_L ) ) )
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
                 if ( down & KEY_R )
                     events.onMouseButtonEvent( true, LocalEvent::MouseButtonType::MOUSE_BUTTON_RIGHT, events.getMouseCursorPos() );
-                if ( up & KEY_A )
+                if ( ( up & KEY_A ) && !( adventureView && ( held & KEY_L ) ) )
                     events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_LEFT, events.getMouseCursorPos() );
                 if ( up & KEY_R )
                     events.onMouseButtonEvent( false, LocalEvent::MouseButtonType::MOUSE_BUTTON_RIGHT, events.getMouseCursorPos() );
             }
 
             fheroes2::Key key = fheroes2::Key::NONE;
-            const bool adventureView = !nativeDialog && !battleView && !castleView && !castleSubView && !castleBuildView && fheroes2::is3DSAdventureLayout();
             if ( battleView && ( down & KEY_L ) ) {
                 const auto camera = fheroes2::get3DSBattleCamera();
                 fheroes2::pan3DSBattleCamera( { camera.x < 120 ? ( 240 - camera.x ) : -camera.x, 0 } );
                 updateDisplay = true;
             }
-            if ( ( down & KEY_SELECT ) && ( battleView || adventureView || castleView ) ) {
+            if ( adventureView && ( held & KEY_L ) && ( down & ( KEY_A | KEY_Y | KEY_X | KEY_B | KEY_SELECT ) ) ) {
+                _advLChordUsed = true;
+                if ( down & KEY_A )
+                    key = fheroes2::Key::KEY_M;
+                else if ( down & KEY_Y )
+                    key = fheroes2::Key::KEY_K;
+                else if ( down & KEY_X )
+                    key = fheroes2::Key::KEY_C;
+                else if ( down & KEY_B )
+                    key = fheroes2::Key::KEY_A;
+                else if ( down & KEY_SELECT )
+                    key = fheroes2::Key::KEY_F2;
+            }
+            else if ( adventureView && ( up & KEY_L ) && !_advLChordUsed ) {
+                key = fheroes2::Key::KEY_T;
+            }
+            else if ( adventureView && ( down & KEY_ZL ) ) {
+                key = fheroes2::Key::KEY_M;
+            }
+            else if ( adventureView && ( down & KEY_ZR ) ) {
+                key = fheroes2::Key::KEY_K;
+            }
+            else if ( ( down & KEY_SELECT ) && ( battleView || adventureView || castleView ) ) {
                 key = adventureView ? fheroes2::Key::KEY_F : fheroes2::Key::KEY_O;
             }
             else if ( ( down & ( KEY_B | KEY_SELECT ) ) && ( !nativeDialog || fheroes2::is3DSDialogClosable() ) )
@@ -451,8 +480,6 @@ namespace EventProcessing
                 key = fheroes2::Key::KEY_PAGE_UP;
             else if ( castleBuildView && ( down & KEY_R ) )
                 key = fheroes2::Key::KEY_PAGE_DOWN;
-            else if ( adventureView && ( down & KEY_L ) )
-                key = fheroes2::Key::KEY_T;
             else if ( castleView && ( down & KEY_L ) )
                 key = fheroes2::Key::KEY_RIGHT;
             else if ( castleView && ( down & KEY_X ) )
@@ -538,6 +565,7 @@ namespace EventProcessing
         bool _wasCastleBuildView{ false };
         bool _wasDialogFreePointer{ false };
         bool _edgeScrollArmed{ false };
+        bool _advLChordUsed{ false };
         fheroes2::Key _buildNavKey{ fheroes2::Key::NONE };
         double _buildNavRepeat{ 0.0 };
         fheroes2::PointBase2D<double> _dialogFreePointerPos;
