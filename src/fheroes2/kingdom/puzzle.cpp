@@ -58,6 +58,17 @@
 #include "ui_tool.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#include "ui_text.h"
+#endif
 
 namespace
 {
@@ -166,9 +177,6 @@ namespace
     void ShowStandardDialog( const Puzzle & pzl, const fheroes2::Image & sf )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
-#if defined( TARGET_NINTENDO_3DS )
-        const fheroes2::Scope3DSCastleView puzzleView3DS( true );
-#endif
 
         const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
 
@@ -237,9 +245,6 @@ namespace
 
         const fheroes2::StandardWindow border( gameAreaRoi.x + ( gameAreaRoi.width - sf.width() ) / 2, gameAreaRoi.y + ( gameAreaRoi.height - sf.height() ) / 2,
                                                sf.width(), sf.height(), false );
-#if defined( TARGET_NINTENDO_3DS )
-        const fheroes2::Scope3DSCastleView puzzleView3DS( true );
-#endif
 
         const fheroes2::Rect & puzzleArea = border.activeArea();
 
@@ -304,6 +309,220 @@ namespace
 
         gameArea.SetUpdateCursor();
     }
+
+#if defined( TARGET_NINTENDO_3DS )
+    void Show3DSDialog( const Puzzle & pzl, const fheroes2::Image & sf )
+    {
+        fheroes2::Display & display = fheroes2::Display::instance();
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        fheroes2::Image composite( sf.width(), sf.height() );
+        composite._disableTransformLayer();
+
+        const auto buildComposite = [&]( const int alpha ) {
+            fheroes2::Copy( sf, 0, 0, composite, 0, 0, sf.width(), sf.height() );
+            if ( IS_DEVEL() ) {
+                return;
+            }
+            for ( size_t i = 0; i < pzl.size(); ++i ) {
+                const fheroes2::Sprite & piece = Assets::getImage( ICN::PUZZLE, static_cast<uint32_t>( i ) );
+                const uint8_t pieceAlpha = pzl.test( i ) ? static_cast<uint8_t>( alpha ) : 255;
+                fheroes2::AlphaBlit( piece, composite, piece.x() - fheroes2::borderWidthPx, piece.y() - fheroes2::borderWidthPx, pieceAlpha );
+            }
+        };
+
+        bool panMode = false;
+        int32_t panX = std::max<int32_t>( 0, ( sf.width() - 400 ) / 2 );
+        int32_t panY = std::max<int32_t>( 0, ( sf.height() - 240 ) / 2 );
+
+        const auto drawTop = [&]() {
+            fheroes2::Fill( display, 0, 0, 400, 240, 0 );
+            if ( !panMode ) {
+                fheroes2::drawFittedSprite3DS( composite, display, { 0, 0, 400, 240 } );
+            }
+            else {
+                const int32_t maxPanX = std::max<int32_t>( 0, composite.width() - 400 );
+                const int32_t maxPanY = std::max<int32_t>( 0, composite.height() - 240 );
+                panX = std::clamp<int32_t>( panX, 0, maxPanX );
+                panY = std::clamp<int32_t>( panY, 0, maxPanY );
+                const int32_t dstX = ( composite.width() < 400 ) ? ( 400 - composite.width() ) / 2 : 0;
+                const int32_t dstY = ( composite.height() < 240 ) ? ( 240 - composite.height() ) / 2 : 0;
+                const int32_t copyW = std::min<int32_t>( 400 - dstX, composite.width() - panX );
+                const int32_t copyH = std::min<int32_t>( 240 - dstY, composite.height() - panY );
+                if ( copyW > 0 && copyH > 0 ) {
+                    fheroes2::Copy( composite, panX, panY, display, dstX, dstY, copyW, copyH );
+                }
+            }
+        };
+
+        fheroes2::ButtonSprite btnZoom = fheroes2::make3DSButton( _( "View: 1:1 Pan" ), { 44, 240 + 136, 232, 30 } );
+        fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 86, 240 + 178, 148, 30 } );
+        int pressedBtn = -1;
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Puzzle Map" ) );
+            const size_t revealed = IS_DEVEL() ? pzl.size() : pzl.count();
+            const std::string progress = std::string( _( "Pieces Revealed: " ) ) + std::to_string( revealed ) + " / " + std::to_string( pzl.size() );
+            const fheroes2::Text progTxt( progress, fheroes2::FontType::normalYellow() );
+            progTxt.draw( ( 320 - progTxt.width() ) / 2, 240 + 44, display );
+
+            const fheroes2::Rect bar{ 36, 240 + 68, 248, 16 };
+            fheroes2::Fill( display, bar.x, bar.y, bar.width, bar.height, fheroes2::GetColorId( 0x24, 0x14, 0x0A ) );
+            const int32_t fillW = pzl.size() > 0 ? static_cast<int32_t>( static_cast<size_t>( bar.width - 2 ) * revealed / pzl.size() ) : 0;
+            if ( fillW > 0 ) {
+                fheroes2::Fill( display, bar.x + 1, bar.y + 1, fillW, bar.height - 2, fheroes2::GetColorId( 0xE8, 0xC4, 0x58 ) );
+            }
+            fheroes2::DrawRect( display, bar, fheroes2::GetColorId( 0x8C, 0x62, 0x28 ) );
+
+            const fheroes2::Text hint( panMode ? _( "Use Circle Pad or D-Pad to pan the map." ) : _( "Visit Obelisks to uncover the Ultimate Artifact." ),
+                                       fheroes2::FontType::smallWhite() );
+            hint.draw( 24, 240 + 96, 272, display );
+
+            btnZoom = fheroes2::make3DSButton( panMode ? _( "View: Fit Full Map" ) : _( "View: 1:1 Pan" ), { 44, 240 + 136, 232, 30 } );
+            btnZoom.drawOnState( pressedBtn == 0 );
+            btnExit.drawOnState( pressedBtn == 1 );
+        };
+
+        buildComposite( IS_DEVEL() ? 0 : 250 );
+        drawTop();
+        drawBottom();
+        display.render();
+
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        if ( !IS_DEVEL() ) {
+            const std::vector<Game::DelayType> delayTypes = { Game::DelayType::PUZZLE_FADE_DELAY };
+            Game::passAnimationDelay( Game::DelayType::PUZZLE_FADE_DELAY );
+            int alpha = 250;
+            while ( alpha >= 0 && le.HandleEvents( Game::isDelayNeeded( delayTypes ) ) ) {
+                const uint32_t down = hidKeysDown();
+                if ( down & ( KEY_A | KEY_B | KEY_X | KEY_TOUCH ) ) {
+                    buildComposite( 0 );
+                    drawTop();
+                    display.render();
+                    break;
+                }
+                if ( Game::validateAnimationDelay( Game::DelayType::PUZZLE_FADE_DELAY ) ) {
+                    buildComposite( alpha );
+                    drawTop();
+                    display.render();
+                    if ( alpha <= 0 ) {
+                        break;
+                    }
+                    alpha -= 10;
+                }
+            }
+        }
+
+        fheroes2::Time frameTimer;
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            bool topDirty = false;
+            bool bottomDirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                exitNow = true;
+            }
+            else if ( down & ( KEY_X | KEY_L | KEY_R ) ) {
+                panMode = !panMode;
+                topDirty = true;
+                bottomDirty = true;
+            }
+
+            if ( !exitNow && panMode ) {
+                double dx = 0.0;
+                double dy = 0.0;
+                if ( std::abs( cpad.dx ) > 20 ) {
+                    dx = static_cast<double>( cpad.dx ) / 156.0;
+                }
+                if ( std::abs( cpad.dy ) > 20 ) {
+                    dy = -static_cast<double>( cpad.dy ) / 156.0;
+                }
+                if ( held & KEY_DLEFT ) {
+                    dx = -1.0;
+                }
+                if ( held & KEY_DRIGHT ) {
+                    dx = 1.0;
+                }
+                if ( held & KEY_DUP ) {
+                    dy = -1.0;
+                }
+                if ( held & KEY_DDOWN ) {
+                    dy = 1.0;
+                }
+                if ( dx != 0.0 || dy != 0.0 ) {
+                    const int32_t prevX = panX;
+                    const int32_t prevY = panY;
+                    const int32_t maxPanX = std::max<int32_t>( 0, composite.width() - 400 );
+                    const int32_t maxPanY = std::max<int32_t>( 0, composite.height() - 240 );
+                    panX = std::clamp<int32_t>( panX + static_cast<int32_t>( std::lround( dx * 220.0 * dt ) ), 0, maxPanX );
+                    panY = std::clamp<int32_t>( panY + static_cast<int32_t>( std::lround( dy * 220.0 * dt ) ), 0, maxPanY );
+                    if ( panX != prevX || panY != prevY ) {
+                        topDirty = true;
+                    }
+                }
+            }
+
+            if ( !exitNow ) {
+                if ( down & KEY_TOUCH ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    const fheroes2::Point pt( tp.px, tp.py + 240 );
+                    if ( btnZoom.area() & pt ) {
+                        pressedBtn = 0;
+                        bottomDirty = true;
+                    }
+                    else if ( btnExit.area() & pt ) {
+                        pressedBtn = 1;
+                        bottomDirty = true;
+                    }
+                }
+                else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                    const int action = pressedBtn;
+                    pressedBtn = -1;
+                    if ( action == 0 ) {
+                        panMode = !panMode;
+                        topDirty = true;
+                        bottomDirty = true;
+                    }
+                    else if ( action == 1 ) {
+                        exitNow = true;
+                    }
+                }
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( topDirty ) {
+                drawTop();
+            }
+            if ( bottomDirty ) {
+                drawBottom();
+            }
+            if ( topDirty || bottomDirty ) {
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        Interface::AdventureMap::Get().getGameArea().SetUpdateCursor();
+    }
+#endif
 }
 
 Puzzle::Puzzle()
@@ -359,6 +578,11 @@ void Puzzle::ShowMapsDialog() const
     const AudioManager::MusicRestorer musicRestorer;
 
     AudioManager::PlayMusic( MUS::PUZZLE, Music::PlaybackMode::PLAY_ONCE );
+
+#if defined( TARGET_NINTENDO_3DS )
+    Show3DSDialog( *this, sf );
+    return;
+#endif
 
     if ( display.isDefaultSize() && !Settings::Get().isHideInterfaceEnabled() ) {
         ShowStandardDialog( *this, sf );

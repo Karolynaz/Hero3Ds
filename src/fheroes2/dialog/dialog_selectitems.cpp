@@ -64,10 +64,223 @@
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
     constexpr int32_t dialogHeightDeduction{ 150 };
+
+#if defined( TARGET_NINTENDO_3DS )
+    int32_t selectItem3DS( const std::string & title, const std::string & subtitle, const std::vector<std::string> & labels, const int32_t initialIndex,
+                           const std::function<void( int32_t, const fheroes2::Rect & )> & drawTopPreview )
+    {
+        if ( labels.empty() ) {
+            return -1;
+        }
+        fheroes2::Display & display = fheroes2::Display::instance();
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+        const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorSelBg = fheroes2::GetColorId( 0x4E, 0x2F, 0x14 );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        constexpr int32_t visibleRows = 6;
+        constexpr int32_t rowH = 24;
+        constexpr int32_t listX = 16;
+        constexpr int32_t listY = 240 + 36;
+        constexpr int32_t listW = 272;
+        constexpr int32_t listH = visibleRows * rowH;
+        const int32_t total = static_cast<int32_t>( labels.size() );
+        const int32_t maxScrollIdx = std::max<int32_t>( 0, total - visibleRows );
+
+        int32_t sel = std::clamp<int32_t>( initialIndex, 0, total - 1 );
+        int32_t scrollIdx = 0;
+
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 20, 240 + 194, 134, 28 } );
+        fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 166, 240 + 194, 134, 28 } );
+
+        const auto ensureVisible = [&]() {
+            if ( sel < scrollIdx ) {
+                scrollIdx = sel;
+            }
+            else if ( sel >= scrollIdx + visibleRows ) {
+                scrollIdx = sel - visibleRows + 1;
+            }
+            scrollIdx = std::clamp<int32_t>( scrollIdx, 0, maxScrollIdx );
+        };
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, title );
+            const fheroes2::Rect preview{ 16, 36, 368, 190 };
+            fheroes2::Fill( display, preview.x, preview.y, preview.width, preview.height, colorCardBg );
+            fheroes2::DrawRect( display, preview, colorBronze );
+            if ( drawTopPreview ) {
+                drawTopPreview( sel, preview );
+            }
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, subtitle.empty() ? title : subtitle );
+            fheroes2::Fill( display, listX - 1, listY - 1, listW + 2, listH + 2, colorCardBg );
+            fheroes2::DrawRect( display, { listX - 1, listY - 1, listW + 2, listH + 2 }, colorBronze );
+
+            for ( int32_t i = 0; i < visibleRows; ++i ) {
+                const int32_t idx = scrollIdx + i;
+                if ( idx >= total ) {
+                    break;
+                }
+                const fheroes2::Rect rowRect{ listX, listY + i * rowH, listW, rowH };
+                const bool isSel = ( idx == sel );
+                fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, isSel ? colorSelBg : colorCardBg );
+                if ( isSel ) {
+                    fheroes2::DrawRect( display, rowRect, colorGold );
+                }
+                fheroes2::Text txt( labels[static_cast<size_t>( idx )], isSel ? fheroes2::FontType::normalYellow() : fheroes2::FontType::normalWhite() );
+                if ( txt.width() > listW - 14 ) {
+                    txt.fitToOneRow( listW - 14 );
+                }
+                txt.draw( rowRect.x + 6, rowRect.y + ( rowH - txt.height() ) / 2 + 1, display );
+            }
+
+            if ( maxScrollIdx > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 294, listY, 10, listH }, scrollIdx, maxScrollIdx, visibleRows, total );
+            }
+            btnOk.draw();
+            btnCancel.draw();
+        };
+
+        ensureVisible();
+        drawTop();
+        drawBottom();
+        display.render();
+
+        fheroes2::Time frameTimer;
+        int prevDir = 0;
+        double dirRepeat = 0.0;
+        int pressedBtn = -1;
+        int32_t chosen = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                chosen = -1;
+                break;
+            }
+            if ( down & ( KEY_A | KEY_START ) ) {
+                chosen = sel;
+                break;
+            }
+            if ( down & KEY_L ) {
+                const int32_t next = std::max<int32_t>( 0, sel - visibleRows );
+                if ( next != sel ) {
+                    sel = next;
+                    ensureVisible();
+                    dirty = true;
+                }
+            }
+            else if ( down & KEY_R ) {
+                const int32_t next = std::min<int32_t>( total - 1, sel + visibleRows );
+                if ( next != sel ) {
+                    sel = next;
+                    ensureVisible();
+                    dirty = true;
+                }
+            }
+
+            const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+            const int stickDir = ( cpad.dy > 60 ) ? -1 : ( ( cpad.dy < -60 ) ? 1 : 0 );
+            const int dir = dpadDir ? dpadDir : stickDir;
+            if ( dir != 0 ) {
+                dirRepeat += dt;
+                if ( dir != prevDir || dirRepeat >= 0.22 ) {
+                    const int32_t next = std::clamp<int32_t>( sel + dir, 0, total - 1 );
+                    if ( next != sel ) {
+                        sel = next;
+                        ensureVisible();
+                        dirty = true;
+                    }
+                    dirRepeat = ( dir == prevDir ) ? 0.12 : 0.0;
+                }
+            }
+            else {
+                dirRepeat = 0.0;
+            }
+            prevDir = dir;
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnOk.area() & pt ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnCancel.area() & pt ) {
+                    pressedBtn = 1;
+                }
+                else if ( pt.x >= listX && pt.x < listX + listW && pt.y >= listY && pt.y < listY + listH ) {
+                    const int32_t idx = scrollIdx + ( pt.y - listY ) / rowH;
+                    if ( idx >= 0 && idx < total ) {
+                        if ( idx == sel ) {
+                            chosen = sel;
+                            exitNow = true;
+                        }
+                        else {
+                            sel = idx;
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                const int action = pressedBtn;
+                pressedBtn = -1;
+                chosen = ( action == 0 ) ? sel : -1;
+                exitNow = true;
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return chosen;
+    }
+#endif
 
     fheroes2::Sprite renderMonsterOnBackground( const fheroes2::Sprite & monsterSprite )
     {
@@ -879,6 +1092,52 @@ int32_t Dialog::selectKingdomCastle( const Kingdom & kingdom, const bool notOccu
         return -1;
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( castles.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < castles.size(); ++i ) {
+            const Castle * c = world.getCastleEntrance( Maps::GetPoint( castles[i] ) );
+            labels.push_back( c ? c->GetName() : std::string( "?" ) );
+            if ( castles[i] == castlePositionIndex ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int townFrameIcnId = Settings::Get().isEvilInterfaceEnabled() ? ICN::LOCATORE : ICN::LOCATORS;
+        const int32_t pick = selectItem3DS(
+            title, description, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const Castle * c = world.getCastleEntrance( Maps::GetPoint( castles[static_cast<size_t>( idx )] ) );
+                if ( !c ) {
+                    return;
+                }
+                fheroes2::Display & display = fheroes2::Display::instance();
+                fheroes2::Sprite icon( Assets::getImage( townFrameIcnId, 23 ) );
+                fheroes2::drawCastleIcon( *c, icon, { 4, 4 } );
+                fheroes2::drawFittedSprite3DS( icon, display, { area.x + 14, area.y + 14, 72, 54 } );
+                const fheroes2::Text nameTxt( c->GetName(), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 96, area.y + 18, display );
+                const fheroes2::Text raceTxt( Race::String( c->GetRace() ), fheroes2::FontType::smallWhite() );
+                raceTxt.draw( area.x + 96, area.y + 40, display );
+                const Heroes * hero = c->GetHero();
+                const fheroes2::Text hTxt( hero ? ( std::string( _( "Hero: " ) ) + hero->GetName() ) : std::string( _( "No visiting hero" ) ),
+                                           fheroes2::FontType::smallYellow() );
+                hTxt.draw( area.x + 96, area.y + 58, display );
+                const Army & army = c->GetArmy();
+                int32_t y = area.y + 84;
+                for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+                    const Troop * tr = army.GetTroop( s );
+                    if ( tr && tr->isValid() ) {
+                        const fheroes2::Text tTxt( std::to_string( tr->GetCount() ) + " " + tr->GetName(), fheroes2::FontType::smallWhite() );
+                        tTxt.draw( area.x + 20, y, display );
+                        y += 18;
+                    }
+                }
+            } );
+        return ( pick >= 0 ) ? castles[static_cast<size_t>( pick )] : -1;
+    }
+#endif
+
     const int32_t maxHeight = std::min( 100 + SelectKingdomCastle::itemsOffsetY * 12, fheroes2::Display::instance().height() - dialogHeightDeduction );
     const int32_t itemsHeight = std::max( 100 + SelectKingdomCastle::itemsOffsetY * static_cast<int32_t>( castles.size() ), 100 + SelectKingdomCastle::itemsOffsetY * 5 );
     const int32_t totalHeight = std::min( itemsHeight, maxHeight );
@@ -1096,6 +1355,38 @@ Skill::Secondary Dialog::selectSecondarySkill( const Heroes & hero, const int32_
         return {};
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( skills.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < skills.size(); ++i ) {
+            const Skill::Secondary sk( SelectEnumSecSkill::getSkillFromListIndex( skills[i] ), SelectEnumSecSkill::getLevelFromListIndex( skills[i] ) );
+            labels.push_back( sk.GetName() );
+            if ( skills[i] == skillId ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int32_t pick = selectItem3DS(
+            _( "Select Skill" ), {}, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const int32_t raw = skills[static_cast<size_t>( idx )];
+                const Skill::Secondary sk( SelectEnumSecSkill::getSkillFromListIndex( raw ), SelectEnumSecSkill::getLevelFromListIndex( raw ) );
+                fheroes2::Display & display = fheroes2::Display::instance();
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::SECSKILL, sk.GetIndexSprite1() );
+                fheroes2::drawFittedSprite3DS( spr, display, { area.x + 14, area.y + 14, 72, 72 } );
+                const fheroes2::Text nameTxt( sk.GetName(), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 96, area.y + 22, area.width - 110, display );
+                const fheroes2::Text descTxt( sk.GetDescription( hero ), fheroes2::FontType::smallWhite() );
+                descTxt.draw( area.x + 16, area.y + 98, area.width - 32, display );
+            } );
+        if ( pick >= 0 ) {
+            const int32_t raw = skills[static_cast<size_t>( pick )];
+            return { SelectEnumSecSkill::getSkillFromListIndex( raw ), SelectEnumSecSkill::getLevelFromListIndex( raw ) };
+        }
+        return {};
+    }
+#endif
+
     SelectEnumSecSkill listbox( { 350, fheroes2::Display::instance().height() - dialogHeightDeduction }, _( "Select Skill:" ) );
 
     listbox.SetListContent( skills );
@@ -1134,6 +1425,35 @@ Spell Dialog::selectSpell( const int32_t spellId, const bool includeRandomSpells
         fheroes2::showStandardTextMessage( _( "Warning" ), _( "There are no spells to select." ), Dialog::OK );
         return { Spell::NONE };
     }
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( spells.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < spells.size(); ++i ) {
+            labels.emplace_back( Spell( spells[i] ).GetName() );
+            if ( spells[i] == spellId ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int32_t pick = selectItem3DS(
+            _( "Select Spell" ), {}, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const Spell sp( spells[static_cast<size_t>( idx )] );
+                fheroes2::Display & display = fheroes2::Display::instance();
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::SPELLS, sp.IndexSprite() );
+                fheroes2::drawFittedSprite3DS( spr, display, { area.x + 14, area.y + 14, 78, 64 } );
+                const fheroes2::Text nameTxt( sp.GetName(), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 102, area.y + 18, area.width - 114, display );
+                const std::string meta = std::string( _( "Level: " ) ) + std::to_string( sp.Level() ) + "   " + _( "SP: " ) + std::to_string( sp.spellPoints() );
+                const fheroes2::Text metaTxt( meta, fheroes2::FontType::smallYellow() );
+                metaTxt.draw( area.x + 102, area.y + 44, display );
+                const fheroes2::Text descTxt( sp.GetDescription(), fheroes2::FontType::smallWhite() );
+                descTxt.draw( area.x + 16, area.y + 92, area.width - 32, display );
+            } );
+        return { ( pick >= 0 ) ? spells[static_cast<size_t>( pick )] : Spell::NONE };
+    }
+#endif
 
     SelectEnumSpell listbox( { 340, fheroes2::Display::instance().height() - dialogHeightDeduction }, _( "Select Spell:" ) );
 
@@ -1189,6 +1509,32 @@ Artifact Dialog::selectArtifact( const int32_t artifactId, const bool isForVicto
         return { Artifact::UNKNOWN };
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( artifacts.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < artifacts.size(); ++i ) {
+            labels.emplace_back( Artifact( artifacts[i] ).GetName() );
+            if ( artifacts[i] == artifactId ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int32_t pick = selectItem3DS(
+            _( "Select Artifact" ), {}, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const Artifact art( artifacts[static_cast<size_t>( idx )] );
+                fheroes2::Display & display = fheroes2::Display::instance();
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::ARTIFACT, art.IndexSprite64() );
+                fheroes2::drawFittedSprite3DS( spr, display, { area.x + 14, area.y + 14, 72, 72 } );
+                const fheroes2::Text nameTxt( art.GetName(), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 96, area.y + 22, area.width - 110, display );
+                const fheroes2::Text descTxt( art.GetDescription(), fheroes2::FontType::smallWhite() );
+                descTxt.draw( area.x + 16, area.y + 98, area.width - 32, display );
+            } );
+        return { ( pick >= 0 ) ? artifacts[static_cast<size_t>( pick )] : Artifact::UNKNOWN };
+    }
+#endif
+
     SelectEnumArtifact listbox( { 370, fheroes2::Display::instance().height() - dialogHeightDeduction }, _( "Select Artifact:" ) );
 
     listbox.SetListContent( artifacts );
@@ -1213,6 +1559,39 @@ Monster Dialog::selectMonster( const int32_t monsterId )
         fheroes2::showStandardTextMessage( _( "Warning" ), _( "There are no monsters to select from." ), Dialog::OK );
         return { Monster::UNKNOWN };
     }
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( monsters.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < monsters.size(); ++i ) {
+            labels.emplace_back( Monster( monsters[i] ).GetName() );
+            if ( monsters[i] == monsterId ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int32_t pick = selectItem3DS(
+            _( "Select Monster" ), {}, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const Monster mon( monsters[static_cast<size_t>( idx )] );
+                fheroes2::Display & display = fheroes2::Display::instance();
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::MONS32, mon.GetSpriteIndex() );
+                fheroes2::drawFittedSprite3DS( spr, display, { area.x + 14, area.y + 18, 72, 72 } );
+                const fheroes2::Text nameTxt( mon.GetName(), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 98, area.y + 20, area.width - 112, display );
+                const std::string stats1 = std::string( _( "Attack: " ) ) + std::to_string( mon.GetAttack() ) + "    " + _( "Defense: " )
+                                           + std::to_string( mon.GetDefense() );
+                const std::string stats2 = std::string( _( "Damage: " ) ) + std::to_string( mon.GetDamageMin() ) + "-" + std::to_string( mon.GetDamageMax() )
+                                           + "    " + _( "HP: " ) + std::to_string( mon.GetHitPoints() );
+                const std::string stats3 = std::string( _( "Speed: " ) ) + std::to_string( mon.GetSpeed() ) + "    " + _( "Gold: " )
+                                           + std::to_string( mon.GetCost().gold );
+                fheroes2::Text( stats1, fheroes2::FontType::smallWhite() ).draw( area.x + 98, area.y + 52, display );
+                fheroes2::Text( stats2, fheroes2::FontType::smallWhite() ).draw( area.x + 98, area.y + 72, display );
+                fheroes2::Text( stats3, fheroes2::FontType::smallYellow() ).draw( area.x + 98, area.y + 92, display );
+            } );
+        return { ( pick >= 0 ) ? monsters[static_cast<size_t>( pick )] : Monster::UNKNOWN };
+    }
+#endif
 
     SelectEnumMonster listbox( { 320, fheroes2::Display::instance().height() - dialogHeightDeduction }, _( "Select Monster:" ) );
 
@@ -1239,6 +1618,39 @@ int Dialog::selectHeroes( const int32_t heroId /* = Heroes::UNKNOWN */ )
     }
 
     std::iota( heroes.begin(), heroes.end(), Heroes::UNKNOWN + 1 );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        std::vector<std::string> labels;
+        labels.reserve( heroes.size() );
+        int32_t initialIdx = 0;
+        for ( size_t i = 0; i < heroes.size(); ++i ) {
+            labels.push_back( Heroes::getDefaultName( heroes[i] ) );
+            if ( heroes[i] == heroId ) {
+                initialIdx = static_cast<int32_t>( i );
+            }
+        }
+        const int32_t pick = selectItem3DS(
+            _( "Select Hero" ), {}, labels, initialIdx, [&]( const int32_t idx, const fheroes2::Rect & area ) {
+                const int32_t hid = heroes[static_cast<size_t>( idx )];
+                fheroes2::Display & display = fheroes2::Display::instance();
+                const fheroes2::Sprite & port = Heroes::GetPortrait( hid, PORT_BIG );
+                if ( !port.empty() ) {
+                    fheroes2::drawFittedSprite3DS( port, display, { area.x + 16, area.y + 18, 108, 102 } );
+                }
+                const fheroes2::Text nameTxt( Heroes::getDefaultName( hid ), fheroes2::FontType::normalYellow() );
+                nameTxt.draw( area.x + 138, area.y + 22, area.width - 150, display );
+                const Heroes * h = world.GetHeroes( hid );
+                if ( h ) {
+                    fheroes2::Text( Race::String( h->GetRace() ), fheroes2::FontType::smallWhite() ).draw( area.x + 138, area.y + 46, display );
+                    const std::string stats = std::string( _( "A:" ) ) + std::to_string( h->GetAttack() ) + "  " + _( "D:" ) + std::to_string( h->GetDefense() )
+                                              + "\n" + _( "P:" ) + std::to_string( h->GetPower() ) + "  " + _( "K:" ) + std::to_string( h->GetKnowledge() );
+                    fheroes2::Text( stats, fheroes2::FontType::normalWhite() ).draw( area.x + 138, area.y + 72, display );
+                }
+            } );
+        return ( pick >= 0 ) ? heroes[static_cast<size_t>( pick )] : Heroes::UNKNOWN;
+    }
+#endif
 
     SelectEnumHeroes listbox( { 300, fheroes2::Display::instance().height() - dialogHeightDeduction }, _( "Select Hero:" ) );
 

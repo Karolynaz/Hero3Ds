@@ -49,6 +49,14 @@
 #include "ui_text.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <array>
+
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -235,6 +243,271 @@ int Dialog::MakeGiftResource( Kingdom & kingdom )
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        const PlayerColorsVector recipColors( Settings::Get().GetPlayers().GetActualColors() & ( ~kingdom.GetColor() ) );
+        PlayerColorsSet recipients = 0;
+        Funds funds1( kingdom.GetFunds() );
+        Funds funds2;
+
+        std::vector<fheroes2::Rect> recipRects;
+        {
+            const int32_t cellW = 42;
+            const int32_t gap = 6;
+            const int32_t totalW = static_cast<int32_t>( recipColors.size() ) * cellW + std::max<int32_t>( 0, static_cast<int32_t>( recipColors.size() ) - 1 ) * gap;
+            const int32_t sx = ( 320 - totalW ) / 2;
+            for ( size_t i = 0; i < recipColors.size(); ++i ) {
+                recipRects.push_back( { sx + static_cast<int32_t>( i ) * ( cellW + gap ), 240 + 52, cellW, 24 } );
+            }
+        }
+
+        std::array<fheroes2::Rect, 7> resRects{};
+        for ( size_t i = 0; i < 7; ++i ) {
+            if ( i < 4 ) {
+                resRects[i] = { 16 + static_cast<int32_t>( i ) * 74, 240 + 102, 66, 36 };
+            }
+            else {
+                resRects[i] = { 53 + static_cast<int32_t>( i - 4 ) * 74, 240 + 144, 66, 36 };
+            }
+        }
+
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Send Gift" ), { 20, 240 + 194, 134, 28 } );
+        fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 166, 240 + 194, 134, 28 } );
+
+        const auto drawResRowTop = [&]( const int32_t y, const std::string & title, const Funds & f ) {
+            const fheroes2::Text t( title, fheroes2::FontType::smallYellow() );
+            t.draw( ( 400 - t.width() ) / 2, y, display );
+            for ( int i = 0; i < 7; ++i ) {
+                const int rs = Resource::getResourceTypeFromIconIndex( static_cast<uint32_t>( i ) );
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::TRADPOST, 7 + Resource::getIconIcnIndex( rs ) );
+                const int32_t cx = 24 + i * 51;
+                fheroes2::drawFittedSprite3DS( spr, display, { cx, y + 14, 44, 34 } );
+                const fheroes2::Text cnt( std::to_string( f.Get( rs ) ), fheroes2::FontType::smallWhite() );
+                cnt.draw( cx + ( 44 - cnt.width() ) / 2, y + 50, display );
+            }
+        };
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Gift Resources" ) );
+            std::string names;
+            for ( const PlayerColor c : recipColors ) {
+                if ( recipients & c ) {
+                    if ( !names.empty() ) {
+                        names += ", ";
+                    }
+                    names += Color::String( c );
+                }
+            }
+            const fheroes2::Text rTxt( std::string( _( "Recipients: " ) ) + ( names.empty() ? std::string( _( "None" ) ) : names ),
+                                       names.empty() ? fheroes2::FontType::smallWhite() : fheroes2::FontType::smallYellow() );
+            rTxt.draw( ( 400 - rTxt.width() ) / 2, 38, display );
+
+            fheroes2::Fill( display, 16, 56, 368, 76, colorCardBg );
+            fheroes2::DrawRect( display, { 16, 56, 368, 76 }, colorBronze );
+            drawResRowTop( 62, _( "Your Funds" ), funds1 );
+
+            fheroes2::Fill( display, 16, 140, 368, 76, colorCardBg );
+            fheroes2::DrawRect( display, { 16, 140, 368, 76 }, colorGold );
+            drawResRowTop( 146, _( "Planned Gift" ), funds2 );
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Configure Gift" ) );
+            const fheroes2::Text h1( _( "Select Recipients:" ), fheroes2::FontType::smallYellow() );
+            h1.draw( ( 320 - h1.width() ) / 2, 240 + 36, display );
+
+            for ( size_t i = 0; i < recipColors.size(); ++i ) {
+                const PlayerColor c = recipColors[i];
+                const bool on = ( recipients & c ) != 0;
+                const fheroes2::Rect & r = recipRects[i];
+                fheroes2::Fill( display, r.x, r.y, r.width, r.height, colorCardBg );
+                fheroes2::DrawRect( display, r, on ? colorGold : colorBronze );
+                const fheroes2::Sprite & flag = Assets::getImage( ICN::CELLWIN, 43 + Color::GetIndex( c ) );
+                fheroes2::Blit( flag, display, r.x + ( r.width - flag.width() ) / 2, r.y + ( r.height - flag.height() ) / 2 );
+                if ( on ) {
+                    fheroes2::Blit( Assets::getImage( ICN::CELLWIN, 2 ), display, r.x + ( r.width - flag.width() ) / 2 + 2,
+                                    r.y + ( r.height - flag.height() ) / 2 + 2 );
+                }
+            }
+
+            const fheroes2::Text h2( _( "Tap a Resource to Set Amount:" ), fheroes2::FontType::smallYellow() );
+            h2.draw( ( 320 - h2.width() ) / 2, 240 + 86, display );
+
+            for ( size_t i = 0; i < 7; ++i ) {
+                const int rs = Resource::getResourceTypeFromIconIndex( static_cast<uint32_t>( i ) );
+                const fheroes2::Rect & r = resRects[i];
+                fheroes2::Fill( display, r.x, r.y, r.width, r.height, colorCardBg );
+                fheroes2::DrawRect( display, r, funds2.Get( rs ) > 0 ? colorGold : colorBronze );
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::TRADPOST, 7 + Resource::getIconIcnIndex( rs ) );
+                fheroes2::drawFittedSprite3DS( spr, display, { r.x + 2, r.y + 2, r.width - 4, r.height - 14 } );
+                const fheroes2::Text cnt( std::to_string( funds2.Get( rs ) ), fheroes2::FontType::smallWhite() );
+                cnt.draw( r.x + ( r.width - cnt.width() ) / 2, r.y + r.height - 12, display );
+            }
+
+            if ( Color::Count( recipients ) == 0 || funds2.GetValidItemsCount() == 0 ) {
+                btnOk.disable();
+            }
+            else {
+                btnOk.enable();
+            }
+            btnOk.draw();
+            btnCancel.draw();
+        };
+
+        drawTop();
+        drawBottom();
+        display.render();
+
+        int result = Dialog::CANCEL;
+        uint32_t count = Color::Count( recipients );
+        int pressedBtn = -1;
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                result = Dialog::CANCEL;
+                break;
+            }
+            if ( ( down & KEY_START ) && Color::Count( recipients ) > 0 && funds2.GetValidItemsCount() > 0 ) {
+                result = Dialog::OK;
+                break;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnOk.isEnabled() && ( btnOk.area() & pt ) ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnCancel.area() & pt ) {
+                    pressedBtn = 1;
+                }
+                else {
+                    bool handled = false;
+                    for ( size_t i = 0; i < recipRects.size(); ++i ) {
+                        if ( recipRects[i] & pt ) {
+                            const PlayerColor c = recipColors[i];
+                            if ( recipients & c ) {
+                                recipients &= ~c;
+                            }
+                            else {
+                                recipients |= c;
+                            }
+                            const uint32_t newCount = Color::Count( recipients );
+                            if ( newCount != count ) {
+                                funds1 = kingdom.GetFunds();
+                                funds2.Reset();
+                                count = newCount;
+                            }
+                            dirty = true;
+                            handled = true;
+                            break;
+                        }
+                    }
+                    if ( !handled ) {
+                        for ( size_t i = 0; i < resRects.size(); ++i ) {
+                            if ( resRects[i] & pt ) {
+                                const int rs = Resource::getResourceTypeFromIconIndex( static_cast<uint32_t>( i ) );
+                                const int32_t step = ( rs == Resource::GOLD ) ? 100 : 1;
+                                const int32_t cur = funds2.Get( rs );
+                                int32_t selVal = cur;
+                                const int32_t maxVal = count > 1 ? ( funds1.Get( rs ) + cur ) / static_cast<int32_t>( count ) : ( funds1.Get( rs ) + cur );
+                                if ( count == 0 ) {
+                                    fheroes2::showStandardTextMessage( {}, _( "First select recipients!" ), Dialog::OK );
+                                }
+                                else if ( maxVal == 0 ) {
+                                    std::string msg = _( "You cannot select %{resource}!" );
+                                    StringReplace( msg, "%{resource}", Resource::String( rs ) );
+                                    fheroes2::showStandardTextMessage( {}, std::move( msg ), Dialog::OK );
+                                }
+                                else {
+                                    std::string msg = _( "Set %{resource-type} Count" );
+                                    StringReplace( msg, "%{resource-type}", Resource::String( rs ) );
+                                    if ( Dialog::SelectCount( std::move( msg ), 0, maxVal, selVal, step ) && cur != selVal ) {
+                                        int32_t * from = funds1.GetPtr( rs );
+                                        int32_t * to = funds2.GetPtr( rs );
+                                        if ( from && to ) {
+                                            const int32_t delta = selVal - cur;
+                                            *from -= count > 1 ? delta * static_cast<int32_t>( count ) : delta;
+                                            *to += delta;
+                                        }
+                                    }
+                                }
+                                fheroes2::set3DSDialogDimBackground( false );
+                                fheroes2::set3DSDialogCancelable( true );
+                                fheroes2::set3DSDialogCustomNav( true );
+                                le.reset();
+                                dirty = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                const int action = pressedBtn;
+                pressedBtn = -1;
+                if ( action == 0 && Color::Count( recipients ) > 0 && funds2.GetValidItemsCount() > 0 ) {
+                    result = Dialog::OK;
+                    exitNow = true;
+                }
+                else if ( action == 1 ) {
+                    result = Dialog::CANCEL;
+                    exitNow = true;
+                }
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        if ( Dialog::OK == result ) {
+            EventDate event;
+            event.resource = funds2;
+            event.isApplicableForAIPlayers = true;
+            event.firstOccurrenceDay = world.CountDay() + 1;
+            event.repeatPeriodInDays = 0;
+            event.colors = recipients;
+            event.message = _( "Gift from %{name}" );
+            const Player * player = Players::Get( kingdom.GetColor() );
+            if ( player ) {
+                StringReplace( event.message, "%{name}", player->GetName() );
+            }
+            world.AddEventDate( event );
+            if ( count > 1 ) {
+                funds2 *= count;
+            }
+            kingdom.OddFundsResource( funds2 );
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return result;
+    }
+#endif
 
     const fheroes2::StandardWindow frameborder( 320, 234, true );
     const fheroes2::Rect box( frameborder.activeArea() );

@@ -58,6 +58,18 @@
 #include "ui_tool.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <array>
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "tools.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -245,12 +257,364 @@ void Dialog::ThievesGuild( const bool oracle )
     // or from the Game Area that will set the appropriate cursor after this dialog is closed.
     Cursor::Get().SetThemes( Cursor::POINTER );
 
+    fheroes2::Display & display = fheroes2::Display::instance();
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const PlayerColorsVector colors( Game::GetActualKingdomColors() );
+        const uint32_t thievesGuildCount = oracle ? 0xFF : world.GetKingdom( Settings::Get().CurrentColor() ).GetCountBuilding( BUILD_THIEVESGUILD );
+        const bool isEvilInterfaceTown = Settings::Get().isEvilInterfaceEnabled();
+
+        struct GuildCategory
+        {
+            const char * title;
+            uint32_t minGuilds;
+            int kind;
+        };
+
+        const std::array<GuildCategory, 14> categories = { {
+            { _( "Number of Towns" ), 1, 0 },
+            { _( "Number of Castles" ), 1, 1 },
+            { _( "Number of Heroes" ), 1, 2 },
+            { _( "Gold in Treasury" ), 2, 3 },
+            { _( "Wood & Ore" ), 2, 4 },
+            { _( "Gems, Cr, Slf & Mer" ), 3, 5 },
+            { _( "Obelisks Found" ), 3, 6 },
+            { _( "Artifacts" ), 4, 7 },
+            { _( "Total Army Strength" ), 4, 8 },
+            { _( "Income" ), 5, 9 },
+            { _( "Best Hero" ), 1, 10 },
+            { _( "Best Hero Stats" ), 2, 11 },
+            { _( "Personality" ), 3, 12 },
+            { _( "Best Monster" ), 4, 13 },
+        } };
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorSelBg = fheroes2::GetColorId( 0x4E, 0x2F, 0x14 );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        constexpr int32_t listX = 16;
+        constexpr int32_t listY = 240 + 36;
+        constexpr int32_t listW = 272;
+        constexpr int32_t listH = 144;
+        constexpr int32_t rowH = 24;
+        constexpr int32_t visibleRows = 6;
+
+        int32_t sel = 0;
+        int32_t scrollIdx = 0;
+        int32_t maxScrollIdx = std::max<int32_t>( 0, static_cast<int32_t>( categories.size() ) - visibleRows );
+        bool pressedExit = false;
+
+        fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 96, 240 + 194, 128, 28 } );
+
+        const auto ensureVisible = [&]() {
+            if ( sel < scrollIdx ) {
+                scrollIdx = sel;
+            }
+            else if ( sel >= scrollIdx + visibleRows ) {
+                scrollIdx = sel - visibleRows + 1;
+            }
+            scrollIdx = std::clamp<int32_t>( scrollIdx, 0, maxScrollIdx );
+        };
+
+        const auto drawTop = [&]() {
+            const GuildCategory & cat = categories[static_cast<size_t>( sel )];
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, cat.title );
+
+            if ( thievesGuildCount < cat.minGuilds ) {
+                std::string msg = _( "Requires %{count} Thieves' Guilds to reveal this information." );
+                StringReplace( msg, "%{count}", std::to_string( cat.minGuilds ) );
+                const fheroes2::Text lockTxt( std::move( msg ), fheroes2::FontType::normalWhite() );
+                lockTxt.draw( 24, 96, 352, display );
+                return;
+            }
+
+            if ( cat.kind <= 9 ) {
+                std::vector<ValueColors> ranked;
+                switch ( cat.kind ) {
+                case 0:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).GetCountTown() ); } );
+                    break;
+                case 1:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).GetCountCastle() ); } );
+                    break;
+                case 2:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).GetHeroes().size() ); } );
+                    break;
+                case 3:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return world.GetKingdom( c ).GetFunds().Get( Resource::GOLD ); } );
+                    break;
+                case 4:
+                    getInfo( ranked, colors, getWoodOreValue );
+                    break;
+                case 5:
+                    getInfo( ranked, colors, getGemsCrSlfMerValue );
+                    break;
+                case 6:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).CountVisitedObjects( MP2::OBJ_OBELISK ) ); } );
+                    break;
+                case 7:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).GetCountArtifacts() ); } );
+                    break;
+                case 8:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return static_cast<int>( world.GetKingdom( c ).GetArmiesStrength() ); } );
+                    break;
+                case 9:
+                    getInfo( ranked, colors, []( const PlayerColor c ) { return world.GetKingdom( c ).GetIncome().gold; } );
+                    break;
+                default:
+                    break;
+                }
+
+                const size_t rowsToDraw = std::min<size_t>( 6, ranked.size() );
+                for ( size_t i = 0; i < rowsToDraw; ++i ) {
+                    const fheroes2::Rect rowRect{ 18, 40 + static_cast<int32_t>( i ) * 30, 364, 26 };
+                    fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, colorCardBg );
+                    fheroes2::DrawRect( display, rowRect, i == 0 ? colorGold : colorBronze );
+
+                    const fheroes2::Text rankTxt( getPlayerOrderString( i ), fheroes2::FontType::normalYellow() );
+                    rankTxt.draw( rowRect.x + 8, rowRect.y + 6, display );
+
+                    const PlayerColorsVector tiedColors( ranked[i].second );
+                    int32_t flagX = rowRect.x + 50;
+                    std::string names;
+                    for ( size_t j = 0; j < tiedColors.size(); ++j ) {
+                        const PlayerColor c = tiedColors[j];
+                        const fheroes2::Sprite & flag = Assets::getImage( ICN::TOWNWIND, 22 + Color::GetIndex( c ) );
+                        fheroes2::Blit( flag, display, flagX, rowRect.y + ( rowRect.height - flag.height() ) / 2 );
+                        flagX += flag.width() + 3;
+                        if ( !names.empty() ) {
+                            names += ", ";
+                        }
+                        names += Color::String( c );
+                    }
+                    fheroes2::Text namesTxt( std::move( names ), fheroes2::FontType::normalWhite() );
+                    const int32_t maxNamesW = rowRect.x + rowRect.width - flagX - 10;
+                    if ( namesTxt.width() > maxNamesW && maxNamesW > 16 ) {
+                        namesTxt.fitToOneRow( maxNamesW );
+                    }
+                    namesTxt.draw( flagX + 4, rowRect.y + 6, display );
+                }
+            }
+            else {
+                const int frameIcnID = isEvilInterfaceTown ? ICN::LOCATORE : ICN::LOCATORS;
+                for ( size_t i = 0; i < colors.size() && i < 6; ++i ) {
+                    const PlayerColor c = colors[i];
+                    const int32_t col = static_cast<int32_t>( i % 2 );
+                    const int32_t row = static_cast<int32_t>( i / 2 );
+                    const fheroes2::Rect card{ 16 + col * 188, 40 + row * 62, 180, 56 };
+                    fheroes2::Fill( display, card.x, card.y, card.width, card.height, colorCardBg );
+                    fheroes2::DrawRect( display, card, colorBronze );
+
+                    const fheroes2::Sprite & flag = Assets::getImage( ICN::TOWNWIND, 22 + Color::GetIndex( c ) );
+                    fheroes2::Blit( flag, display, card.x + 6, card.y + 4 );
+                    const fheroes2::Text cName( Color::String( c ), fheroes2::FontType::smallYellow() );
+                    cName.draw( card.x + 10 + flag.width(), card.y + 5, display );
+
+                    const Kingdom & kingdom = world.GetKingdom( c );
+                    if ( cat.kind == 10 || cat.kind == 11 ) {
+                        const Heroes * hero = kingdom.GetBestHero();
+                        if ( hero == nullptr ) {
+                            const fheroes2::Text noneTxt( _( "None" ), fheroes2::FontType::smallWhite() );
+                            noneTxt.draw( card.x + 10, card.y + 28, display );
+                        }
+                        else {
+                            const fheroes2::Sprite & port = hero->GetPortrait( PORT_SMALL );
+                            fheroes2::drawFittedSprite3DS( port, display, { card.x + 6, card.y + 22, 34, 28 } );
+                            const fheroes2::Sprite & frame = Assets::getImage( frameIcnID, 22 );
+                            (void)frame;
+                            if ( cat.kind == 10 ) {
+                                fheroes2::Text hName( hero->GetName(), fheroes2::FontType::normalWhite() );
+                                if ( hName.width() > card.width - 50 ) {
+                                    hName.fitToOneRow( card.width - 50 );
+                                }
+                                hName.draw( card.x + 44, card.y + 29, display );
+                            }
+                            else {
+                                const std::string stats = "A:" + std::to_string( hero->GetAttack() ) + " D:" + std::to_string( hero->GetDefense() )
+                                                          + "\nP:" + std::to_string( hero->GetPower() ) + " K:" + std::to_string( hero->GetKnowledge() );
+                                const fheroes2::Text sTxt( stats, fheroes2::FontType::smallWhite() );
+                                sTxt.draw( card.x + 46, card.y + 23, display );
+                            }
+                        }
+                    }
+                    else if ( cat.kind == 12 ) {
+                        const Player * player = Players::Get( c );
+                        fheroes2::Text pTxt( player && player->isControlHuman() ? _( "Human" ) : ( player ? player->GetPersonalityString() : _( "Unknown" ) ),
+                                             fheroes2::FontType::normalWhite() );
+                        if ( pTxt.width() > card.width - 16 ) {
+                            pTxt.fitToOneRow( card.width - 16 );
+                        }
+                        pTxt.draw( card.x + 8, card.y + 30, display );
+                    }
+                    else if ( cat.kind == 13 ) {
+                        const Monster monster = kingdom.GetStrongestMonster();
+                        if ( !monster.isValid() ) {
+                            const fheroes2::Text noneTxt( _( "None" ), fheroes2::FontType::smallWhite() );
+                            noneTxt.draw( card.x + 10, card.y + 28, display );
+                        }
+                        else {
+                            const fheroes2::Sprite & mSpr = Assets::getImage( ICN::MONS32, monster.GetSpriteIndex() );
+                            fheroes2::drawFittedSprite3DS( mSpr, display, { card.x + 6, card.y + 20, 34, 30 } );
+                            fheroes2::Text mName( monster.GetName(), fheroes2::FontType::smallWhite() );
+                            if ( mName.width() > card.width - 48 ) {
+                                mName.fitToOneRow( card.width - 48 );
+                            }
+                            mName.draw( card.x + 44, card.y + 30, display );
+                        }
+                    }
+                }
+            }
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, oracle ? _( "Oracle" ) : _( "Thieves' Guild" ) );
+            fheroes2::Fill( display, listX - 1, listY - 1, listW + 2, listH + 2, colorCardBg );
+            fheroes2::DrawRect( display, { listX - 1, listY - 1, listW + 2, listH + 2 }, colorBronze );
+
+            for ( int32_t i = 0; i < visibleRows; ++i ) {
+                const int32_t idx = scrollIdx + i;
+                if ( idx >= static_cast<int32_t>( categories.size() ) ) {
+                    break;
+                }
+                const fheroes2::Rect rowRect{ listX, listY + i * rowH, listW, rowH };
+                const bool isSel = ( idx == sel );
+                const bool locked = thievesGuildCount < categories[static_cast<size_t>( idx )].minGuilds;
+                fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, isSel ? colorSelBg : colorCardBg );
+                if ( isSel ) {
+                    fheroes2::DrawRect( display, rowRect, colorGold );
+                }
+                std::string label = categories[static_cast<size_t>( idx )].title;
+                if ( locked ) {
+                    label += " (Locked)";
+                }
+                fheroes2::Text txt( std::move( label ), locked ? fheroes2::FontType::smallWhite()
+                                                                : ( isSel ? fheroes2::FontType::normalYellow() : fheroes2::FontType::normalWhite() ) );
+                if ( txt.width() > listW - 14 ) {
+                    txt.fitToOneRow( listW - 14 );
+                }
+                txt.draw( rowRect.x + 6, rowRect.y + ( rowH - txt.height() ) / 2 + 1, display );
+            }
+
+            if ( maxScrollIdx > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 294, listY, 10, listH }, scrollIdx, maxScrollIdx, visibleRows, static_cast<int32_t>( categories.size() ) );
+            }
+            btnExit.drawOnState( pressedExit );
+        };
+
+        ensureVisible();
+        drawTop();
+        drawBottom();
+        display.render();
+
+        fheroes2::Time frameTimer;
+        int prevDir = 0;
+        double dirRepeat = 0.0;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                exitNow = true;
+            }
+            else if ( down & KEY_L ) {
+                const int32_t next = std::max<int32_t>( 0, sel - visibleRows );
+                if ( next != sel ) {
+                    sel = next;
+                    ensureVisible();
+                    dirty = true;
+                }
+            }
+            else if ( down & KEY_R ) {
+                const int32_t next = std::min<int32_t>( static_cast<int32_t>( categories.size() ) - 1, sel + visibleRows );
+                if ( next != sel ) {
+                    sel = next;
+                    ensureVisible();
+                    dirty = true;
+                }
+            }
+
+            const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+            const int stickDir = ( cpad.dy > 60 ) ? -1 : ( ( cpad.dy < -60 ) ? 1 : 0 );
+            const int dir = dpadDir ? dpadDir : stickDir;
+            if ( dir != 0 ) {
+                dirRepeat += dt;
+                if ( dir != prevDir || dirRepeat >= 0.22 ) {
+                    const int32_t next = std::clamp<int32_t>( sel + dir, 0, static_cast<int32_t>( categories.size() ) - 1 );
+                    if ( next != sel ) {
+                        sel = next;
+                        ensureVisible();
+                        dirty = true;
+                    }
+                    dirRepeat = ( dir == prevDir ) ? 0.12 : 0.0;
+                }
+            }
+            else {
+                dirRepeat = 0.0;
+            }
+            prevDir = dir;
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnExit.area() & pt ) {
+                    pressedExit = true;
+                    dirty = true;
+                }
+                else if ( pt.x >= listX && pt.x < listX + listW && pt.y >= listY && pt.y < listY + listH ) {
+                    const int32_t idx = scrollIdx + ( pt.y - listY ) / rowH;
+                    if ( idx >= 0 && idx < static_cast<int32_t>( categories.size() ) && idx != sel ) {
+                        sel = idx;
+                        ensureVisible();
+                        dirty = true;
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedExit ) {
+                pressedExit = false;
+                exitNow = true;
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return;
+    }
+#endif
+
     fheroes2::Rect dialogRoi;
     fheroes2::Rect dialogWithShadowRoi;
     std::unique_ptr<fheroes2::StandardWindow> background;
     std::unique_ptr<fheroes2::ImageRestorer> restorer;
-
-    fheroes2::Display & display = fheroes2::Display::instance();
 
     if ( oracle ) {
         // We open a new dialog window for the Oracle.
@@ -265,12 +629,7 @@ void Dialog::ThievesGuild( const bool oracle )
         restorer = std::make_unique<fheroes2::ImageRestorer>( display, dialogRoi.x, dialogRoi.y, dialogRoi.width, dialogRoi.height );
     }
 
-#if defined( TARGET_NINTENDO_3DS )
-    std::unique_ptr<fheroes2::Scope3DSCastleView> castleSubView3DS;
-    if ( !oracle ) {
-        castleSubView3DS = std::make_unique<fheroes2::Scope3DSCastleView>( true );
-    }
-#endif
+
 
     // Fade-out game screen only for 640x480 resolution and if 'renderBackgroundDialog' is false (we are replacing image in already opened dialog).
     const bool isDefaultScreenSize = display.isDefaultSize();

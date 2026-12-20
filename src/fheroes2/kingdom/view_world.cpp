@@ -55,6 +55,18 @@
 #include "ui_dialog.h"
 #include "ui_tool.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#include "ui_text.h"
+#endif
 
 // #define VIEWWORLD_DEBUG_ZOOM_LEVEL // Activate this when you want to debug this window. It will provide an extra zoom level at 1:1 scale
 
@@ -590,7 +602,289 @@ void ViewWorld::ViewWorldWindow( const PlayerColor color, const ViewWorldMode mo
 {
     fheroes2::Display & display = fheroes2::Display::instance();
 #if defined( TARGET_NINTENDO_3DS )
-    const fheroes2::Scope3DSCastleView viewWorld3DS( true );
+    {
+        fheroes2::ImageRestorer restorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        Settings & conf = Settings::Get();
+        const bool isHideInterface = conf.isHideInterfaceEnabled();
+        const ZoomLevel zoomLevel = conf.ViewWorldZoomLevel();
+
+        if ( isHideInterface ) {
+            conf.setHideInterface( false );
+            interface.reset();
+        }
+
+        const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+        fheroes2::RenderProcessor & renderProcessor = fheroes2::RenderProcessor::instance();
+        renderProcessor.stopColorCycling();
+
+        Interface::GameArea & gameArea = interface.getGameArea();
+        const fheroes2::Rect & worldMapROI = gameArea.GetVisibleTileROI();
+        const fheroes2::Rect & gameAreaROI = gameArea.GetROI();
+
+        fheroes2::Point viewCenterInPixels( worldMapROI.x * fheroes2::tileWidthPx + ( gameAreaROI.width + fheroes2::tileWidthPx ) / 2,
+                                            worldMapROI.y * fheroes2::tileWidthPx + ( gameAreaROI.height + fheroes2::tileWidthPx ) / 2 );
+
+        const fheroes2::Rect topViewport( 0, 0, 400, 240 );
+        if ( world.w() * tileSizePerZoomLevel[static_cast<uint8_t>( zoomLevel )] <= topViewport.width
+             && world.h() * tileSizePerZoomLevel[static_cast<uint8_t>( zoomLevel )] <= topViewport.height ) {
+            viewCenterInPixels.x = world.w() * fheroes2::tileWidthPx / 2;
+            viewCenterInPixels.y = world.h() * fheroes2::tileWidthPx / 2;
+        }
+
+#if defined( VIEWWORLD_DEBUG_ZOOM_LEVEL )
+        const size_t zoomLevels = 4;
+#else
+        const size_t zoomLevels = interface.isEditor() ? 4 : 3;
+#endif
+
+        ZoomROIs currentROI( zoomLevel, viewCenterInPixels, topViewport, zoomLevels );
+        const fheroes2::Point initialCenter = currentROI.getCenter();
+
+        CacheForMapWithResources cache( mode, gameArea, zoomLevels );
+        if ( !interface.isEditor() ) {
+            DrawObjectsIcons( color, mode, cache );
+        }
+
+        const auto modeTitle = []( const ViewWorldMode m ) -> std::string {
+            switch ( m ) {
+            case ViewWorldMode::ViewMines:
+                return _( "View Mines" );
+            case ViewWorldMode::ViewResources:
+                return _( "View Resources" );
+            case ViewWorldMode::ViewArtifacts:
+                return _( "View Artifacts" );
+            case ViewWorldMode::ViewTowns:
+                return _( "View Towns" );
+            case ViewWorldMode::ViewHeroes:
+                return _( "View Heroes" );
+            case ViewWorldMode::ViewAll:
+                return _( "View All" );
+            default:
+                return _( "View World" );
+            }
+        };
+
+        const auto zoomLabelText = []( const ZoomLevel z ) -> std::string {
+            switch ( z ) {
+            case ZoomLevel::ZoomLevel0:
+                return _( "Zoom: Far" );
+            case ZoomLevel::ZoomLevel1:
+                return _( "Zoom: Medium" );
+            case ZoomLevel::ZoomLevel2:
+                return _( "Zoom: Close" );
+            case ZoomLevel::ZoomLevel3:
+                return _( "Zoom: Detail" );
+            default:
+                return _( "Zoom: Far" );
+            }
+        };
+
+        const auto drawWorldTop3DS = [&display, &currentROI, &cache]() {
+            fheroes2::Fill( display, 0, 0, 400, 240, 0 );
+            const uint8_t zoomLevelId = static_cast<uint8_t>( currentROI.getZoomLevel() );
+            const fheroes2::Image & image = cache.cachedImages[zoomLevelId];
+            const int32_t offsetPixelsX = tileSizePerZoomLevel[zoomLevelId] * currentROI.GetROIinPixels().x / fheroes2::tileWidthPx;
+            const int32_t offsetPixelsY = tileSizePerZoomLevel[zoomLevelId] * currentROI.GetROIinPixels().y / fheroes2::tileWidthPx;
+            const int32_t srcX = std::max<int32_t>( 0, offsetPixelsX );
+            const int32_t srcY = std::max<int32_t>( 0, offsetPixelsY );
+            const int32_t dstX = ( offsetPixelsX < 0 ) ? -offsetPixelsX : 0;
+            const int32_t dstY = ( offsetPixelsY < 0 ) ? -offsetPixelsY : 0;
+            const int32_t copyW = std::min<int32_t>( 400 - dstX, image.width() - srcX );
+            const int32_t copyH = std::min<int32_t>( 240 - dstY, image.height() - srcY );
+            if ( copyW > 0 && copyH > 0 ) {
+                fheroes2::Copy( image, srcX, srcY, display, dstX, dstY, copyW, copyH );
+            }
+        };
+
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, modeTitle( mode ) );
+
+        Interface::Radar radar( interface.getRadar(), display );
+        radar.SetPos( 14, 240 + 46 );
+        const fheroes2::Rect & radarRect = radar.GetArea();
+        fheroes2::DrawRect( display, { radarRect.x - 1, radarRect.y - 1, radarRect.width + 2, radarRect.height + 2 }, fheroes2::GetColorId( 0x8C, 0x62, 0x28 ) );
+        radar.RedrawForViewWorld( currentROI, mode, true );
+
+        fheroes2::ImageRestorer zoomTextBg( display, 168, 240 + 38, 140, 18 );
+        fheroes2::ButtonSprite btnZoomIn = fheroes2::make3DSButton( _( "Zoom In" ), { 170, 240 + 58, 136, 28 } );
+        fheroes2::ButtonSprite btnZoomOut = fheroes2::make3DSButton( _( "Zoom Out" ), { 170, 240 + 92, 136, 28 } );
+        fheroes2::ButtonSprite btnCenter = fheroes2::make3DSButton( _( "Center" ), { 170, 240 + 126, 136, 28 } );
+        fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 170, 240 + 160, 136, 28 } );
+
+        const auto drawZoomLabel = [&]() {
+            zoomTextBg.restore();
+            const fheroes2::Text zTxt( zoomLabelText( currentROI.getZoomLevel() ), fheroes2::FontType::smallYellow() );
+            zTxt.draw( 170 + ( 136 - zTxt.width() ) / 2, 240 + 41, display );
+        };
+
+        const auto drawControls = [&]() {
+            drawZoomLabel();
+            btnZoomIn.draw();
+            btnZoomOut.draw();
+            btnCenter.draw();
+            btnExit.draw();
+        };
+
+        drawWorldTop3DS();
+        drawControls();
+        const fheroes2::Text hint( _( "Pad: Pan  L/R: Zoom  B: Exit" ), fheroes2::FontType::smallWhite() );
+        hint.draw( ( 320 - hint.width() ) / 2, 240 + 206, display );
+        display.render();
+
+        fheroes2::Time frameTimer;
+        int pressedBtn = -1;
+        bool draggingRadar = false;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        const auto setCenterFromTouch = [&]( const int32_t tx, const int32_t ty ) -> bool {
+            const int32_t worldPxW = world.w() * fheroes2::tileWidthPx;
+            const int32_t worldPxH = world.h() * fheroes2::tileWidthPx;
+            const int32_t cx = std::clamp<int32_t>( tx - radarRect.x, 0, radarRect.width ) * worldPxW / radarRect.width;
+            const int32_t cy = std::clamp<int32_t>( ty - radarRect.y, 0, radarRect.height ) * worldPxH / radarRect.height;
+            return currentROI.ChangeCenter( { cx, cy } );
+        };
+
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            bool changed = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                exitNow = true;
+            }
+            else if ( down & ( KEY_R | KEY_X ) ) {
+                changed = currentROI.zoomIn( false );
+            }
+            else if ( down & ( KEY_L | KEY_Y ) ) {
+                changed = currentROI.zoomOut( false );
+            }
+
+            if ( !exitNow ) {
+                const int32_t tileSize = tileSizePerZoomLevel[static_cast<uint8_t>( currentROI.getZoomLevel() )];
+                const double pxPerSec = 260.0 * static_cast<double>( fheroes2::tileWidthPx ) / std::max<int32_t>( 1, tileSize );
+                double dx = 0.0;
+                double dy = 0.0;
+                if ( std::abs( cpad.dx ) > 20 ) {
+                    dx = static_cast<double>( cpad.dx ) / 156.0;
+                }
+                if ( std::abs( cpad.dy ) > 20 ) {
+                    dy = -static_cast<double>( cpad.dy ) / 156.0;
+                }
+                if ( held & KEY_DLEFT ) {
+                    dx = -1.0;
+                }
+                if ( held & KEY_DRIGHT ) {
+                    dx = 1.0;
+                }
+                if ( held & KEY_DUP ) {
+                    dy = -1.0;
+                }
+                if ( held & KEY_DDOWN ) {
+                    dy = 1.0;
+                }
+                if ( dx != 0.0 || dy != 0.0 ) {
+                    const int32_t moveX = static_cast<int32_t>( std::lround( dx * pxPerSec * dt ) );
+                    const int32_t moveY = static_cast<int32_t>( std::lround( dy * pxPerSec * dt ) );
+                    if ( moveX != 0 || moveY != 0 ) {
+                        changed = currentROI.ChangeCenter( currentROI.getCenter() + fheroes2::Point( moveX, moveY ) ) || changed;
+                    }
+                }
+            }
+
+            if ( !exitNow ) {
+                if ( down & KEY_TOUCH ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    const fheroes2::Point pt( tp.px, tp.py + 240 );
+                    if ( radarRect & pt ) {
+                        draggingRadar = true;
+                        changed = setCenterFromTouch( pt.x, pt.y ) || changed;
+                    }
+                    else if ( btnZoomIn.area() & pt ) {
+                        pressedBtn = 0;
+                    }
+                    else if ( btnZoomOut.area() & pt ) {
+                        pressedBtn = 1;
+                    }
+                    else if ( btnCenter.area() & pt ) {
+                        pressedBtn = 2;
+                    }
+                    else if ( btnExit.area() & pt ) {
+                        pressedBtn = 3;
+                    }
+                }
+                else if ( held & KEY_TOUCH ) {
+                    if ( draggingRadar ) {
+                        touchPosition tp{};
+                        hidTouchRead( &tp );
+                        changed = setCenterFromTouch( tp.px, tp.py + 240 ) || changed;
+                    }
+                }
+                else {
+                    draggingRadar = false;
+                    if ( pressedBtn >= 0 ) {
+                        const int action = pressedBtn;
+                        pressedBtn = -1;
+                        if ( action == 0 ) {
+                            changed = currentROI.zoomIn( false ) || changed;
+                        }
+                        else if ( action == 1 ) {
+                            changed = currentROI.zoomOut( false ) || changed;
+                        }
+                        else if ( action == 2 ) {
+                            changed = currentROI.ChangeCenter( initialCenter ) || changed;
+                        }
+                        else if ( action == 3 ) {
+                            exitNow = true;
+                        }
+                    }
+                }
+
+                btnZoomIn.drawOnState( pressedBtn == 0 );
+                btnZoomOut.drawOnState( pressedBtn == 1 );
+                btnCenter.drawOnState( pressedBtn == 2 );
+                btnExit.drawOnState( pressedBtn == 3 );
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+
+            if ( changed ) {
+                drawWorldTop3DS();
+                drawZoomLabel();
+                radar.RedrawForViewWorld( currentROI, mode, false );
+                display.render();
+            }
+        }
+
+        conf.SetViewWorldZoomLevel( currentROI.getZoomLevel() );
+        renderProcessor.startColorCycling();
+        restorer.restore();
+        display.render();
+        gameArea.SetUpdateCursor();
+
+        if ( isHideInterface ) {
+            conf.setHideInterface( true );
+            interface.reset();
+        }
+        else {
+            interface.getRadar().SetRedraw( Interface::REDRAW_RADAR_CURSOR );
+        }
+        return;
+    }
 #endif
 
     fheroes2::ImageRestorer restorer( display );

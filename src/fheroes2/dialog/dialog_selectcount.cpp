@@ -49,6 +49,16 @@
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "ui_window.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -80,6 +90,263 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
                           const fheroes2::DialogElement * topUiElement, const fheroes2::DialogElement * bottomUiElement )
 {
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        fheroes2::Display & display = fheroes2::Display::instance();
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        const int32_t safeStep = std::max<int32_t>( 1, step );
+        int32_t val = std::clamp<int32_t>( selectedValue, min, max );
+
+        const auto fmtSigned = []( const int32_t v ) -> std::string { return ( v >= 0 ? "+" : "" ) + std::to_string( v ); };
+
+        fheroes2::ButtonSprite btnM10 = fheroes2::make3DSButton( fmtSigned( -10 * safeStep ), { 16, 240 + 52, 64, 30 } );
+        fheroes2::ButtonSprite btnM1 = fheroes2::make3DSButton( fmtSigned( -safeStep ), { 88, 240 + 52, 64, 30 } );
+        fheroes2::ButtonSprite btnP1 = fheroes2::make3DSButton( fmtSigned( safeStep ), { 168, 240 + 52, 64, 30 } );
+        fheroes2::ButtonSprite btnP10 = fheroes2::make3DSButton( fmtSigned( 10 * safeStep ), { 240, 240 + 52, 64, 30 } );
+        fheroes2::ButtonSprite btnMin = fheroes2::make3DSButton( _( "Min" ), { 16, 240 + 96, 90, 28 } );
+        fheroes2::ButtonSprite btnHalf = fheroes2::make3DSButton( _( "Half" ), { 115, 240 + 96, 90, 28 } );
+        fheroes2::ButtonSprite btnMax = fheroes2::make3DSButton( _( "Max" ), { 214, 240 + 96, 90, 28 } );
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 24, 240 + 192, 128, 30 } );
+        fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 168, 240 + 192, 128, 30 } );
+
+        const fheroes2::Rect sliderRect{ 20, 240 + 142, 280, 22 };
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, header );
+            int32_t curY = 44;
+            if ( topUiElement ) {
+                const fheroes2::Size s = topUiElement->area();
+                topUiElement->draw( display, { ( 400 - s.width ) / 2, curY } );
+                curY += s.height + 10;
+            }
+            const int32_t cardY = std::clamp<int32_t>( curY, 44, bottomUiElement ? 104 : 110 );
+            const fheroes2::Rect card{ 40, cardY, 320, 68 };
+            fheroes2::Fill( display, card.x, card.y, card.width, card.height, colorCardBg );
+            fheroes2::DrawRect( display, card, colorGold );
+
+            const fheroes2::Text valTxt( std::string( _( "Selected: " ) ) + std::to_string( val ), fheroes2::FontType::normalYellow() );
+            valTxt.draw( ( 400 - valTxt.width() ) / 2, card.y + 10, display );
+
+            const fheroes2::Text rangeTxt( std::string( _( "Range: " ) ) + std::to_string( min ) + " .. " + std::to_string( max ), fheroes2::FontType::smallWhite() );
+            rangeTxt.draw( ( 400 - rangeTxt.width() ) / 2, card.y + 30, display );
+
+            const fheroes2::Rect bar{ 56, card.y + 46, 288, 12 };
+            fheroes2::Fill( display, bar.x, bar.y, bar.width, bar.height, fheroes2::GetColorId( 14, 9, 6 ) );
+            const int32_t span = std::max<int32_t>( 1, max - min );
+            const int32_t fillW = static_cast<int32_t>( static_cast<int64_t>( bar.width - 2 ) * ( val - min ) / span );
+            if ( fillW > 0 ) {
+                fheroes2::Fill( display, bar.x + 1, bar.y + 1, fillW, bar.height - 2, colorGold );
+            }
+            fheroes2::DrawRect( display, bar, colorBronze );
+
+            if ( bottomUiElement ) {
+                const fheroes2::Size s = bottomUiElement->area();
+                bottomUiElement->draw( display, { ( 400 - s.width ) / 2, std::min<int32_t>( 228 - s.height, card.y + card.height + 8 ) } );
+            }
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Select Amount" ) );
+            btnM10.draw();
+            btnM1.draw();
+            btnP1.draw();
+            btnP10.draw();
+            btnMin.draw();
+            btnHalf.draw();
+            btnMax.draw();
+
+            fheroes2::Fill( display, sliderRect.x, sliderRect.y, sliderRect.width, sliderRect.height, colorCardBg );
+            fheroes2::DrawRect( display, sliderRect, colorBronze );
+            const int32_t span = std::max<int32_t>( 1, max - min );
+            const int32_t knobX = sliderRect.x + 2 + static_cast<int32_t>( static_cast<int64_t>( sliderRect.width - 14 ) * ( val - min ) / span );
+            fheroes2::Fill( display, sliderRect.x + 1, sliderRect.y + 1, std::max<int32_t>( 0, knobX - sliderRect.x ), sliderRect.height - 2,
+                            fheroes2::GetColorId( 0x4E, 0x2F, 0x14 ) );
+            fheroes2::Fill( display, knobX, sliderRect.y + 2, 10, sliderRect.height - 4, colorGold );
+
+            btnOk.draw();
+            btnCancel.draw();
+        };
+
+        drawTop();
+        drawBottom();
+        display.render();
+
+        bool ok = false;
+        bool draggingSlider = false;
+        int pressedBtn = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        const auto setFromSlider = [&]( const int32_t tx ) -> bool {
+            const int32_t ratio = std::clamp<int32_t>( tx - sliderRect.x, 0, sliderRect.width );
+            int32_t next = min + static_cast<int32_t>( static_cast<int64_t>( max - min ) * ratio / sliderRect.width );
+            if ( safeStep > 1 ) {
+                next = min + ( ( next - min ) / safeStep ) * safeStep;
+            }
+            next = std::clamp<int32_t>( next, min, max );
+            if ( next != val ) {
+                val = next;
+                return true;
+            }
+            return false;
+        };
+
+        while ( le.HandleEvents() ) {
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_A | KEY_START ) ) {
+                ok = true;
+                break;
+            }
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                ok = false;
+                break;
+            }
+            if ( down & KEY_DLEFT ) {
+                val = std::clamp<int32_t>( val - safeStep, min, max );
+                dirty = true;
+            }
+            else if ( down & KEY_DRIGHT ) {
+                val = std::clamp<int32_t>( val + safeStep, min, max );
+                dirty = true;
+            }
+            else if ( down & KEY_DDOWN ) {
+                val = std::clamp<int32_t>( val - 10 * safeStep, min, max );
+                dirty = true;
+            }
+            else if ( down & KEY_DUP ) {
+                val = std::clamp<int32_t>( val + 10 * safeStep, min, max );
+                dirty = true;
+            }
+            else if ( down & KEY_L ) {
+                val = min;
+                dirty = true;
+            }
+            else if ( down & KEY_R ) {
+                val = max;
+                dirty = true;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( sliderRect & pt ) {
+                    draggingSlider = true;
+                    dirty = setFromSlider( pt.x ) || dirty;
+                }
+                else if ( btnM10.area() & pt ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnM1.area() & pt ) {
+                    pressedBtn = 1;
+                }
+                else if ( btnP1.area() & pt ) {
+                    pressedBtn = 2;
+                }
+                else if ( btnP10.area() & pt ) {
+                    pressedBtn = 3;
+                }
+                else if ( btnMin.area() & pt ) {
+                    pressedBtn = 4;
+                }
+                else if ( btnHalf.area() & pt ) {
+                    pressedBtn = 5;
+                }
+                else if ( btnMax.area() & pt ) {
+                    pressedBtn = 6;
+                }
+                else if ( btnOk.area() & pt ) {
+                    pressedBtn = 7;
+                }
+                else if ( btnCancel.area() & pt ) {
+                    pressedBtn = 8;
+                }
+            }
+            else if ( held & KEY_TOUCH ) {
+                if ( draggingSlider ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    dirty = setFromSlider( tp.px ) || dirty;
+                }
+            }
+            else {
+                draggingSlider = false;
+                if ( pressedBtn >= 0 ) {
+                    const int action = pressedBtn;
+                    pressedBtn = -1;
+                    switch ( action ) {
+                    case 0:
+                        val = std::clamp<int32_t>( val - 10 * safeStep, min, max );
+                        dirty = true;
+                        break;
+                    case 1:
+                        val = std::clamp<int32_t>( val - safeStep, min, max );
+                        dirty = true;
+                        break;
+                    case 2:
+                        val = std::clamp<int32_t>( val + safeStep, min, max );
+                        dirty = true;
+                        break;
+                    case 3:
+                        val = std::clamp<int32_t>( val + 10 * safeStep, min, max );
+                        dirty = true;
+                        break;
+                    case 4:
+                        val = min;
+                        dirty = true;
+                        break;
+                    case 5:
+                        val = min + ( max - min ) / 2;
+                        dirty = true;
+                        break;
+                    case 6:
+                        val = max;
+                        dirty = true;
+                        break;
+                    case 7:
+                        ok = true;
+                        exitNow = true;
+                        break;
+                    case 8:
+                        ok = false;
+                        exitNow = true;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        selectedValue = ok ? val : 0;
+        screenRestorer.restore();
+        display.render();
+        return ok;
+    }
+#endif
 
     const fheroes2::Text headerText( std::move( header ), fheroes2::FontType::normalWhite() );
     const int32_t elementOffset{ 10 };
@@ -464,6 +731,269 @@ int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeM
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     const int32_t redistributeMin = std::min<int32_t>( 1, redistributeMax );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        int32_t val = std::clamp<int32_t>( redistributeCount, redistributeMin, redistributeMax );
+        int32_t fastSplitStacks = useFastSplit && freeSlots > 1 ? 2 : 0;
+
+        fheroes2::ButtonSprite btnM10 = fheroes2::make3DSButton( "-10", { 16, 240 + 44, 64, 28 } );
+        fheroes2::ButtonSprite btnM1 = fheroes2::make3DSButton( "-1", { 88, 240 + 44, 64, 28 } );
+        fheroes2::ButtonSprite btnP1 = fheroes2::make3DSButton( "+1", { 168, 240 + 44, 64, 28 } );
+        fheroes2::ButtonSprite btnP10 = fheroes2::make3DSButton( "+10", { 240, 240 + 44, 64, 28 } );
+        fheroes2::ButtonSprite btnMin = fheroes2::make3DSButton( _( "Min" ), { 16, 240 + 82, 90, 28 } );
+        fheroes2::ButtonSprite btnHalf = fheroes2::make3DSButton( _( "Half" ), { 115, 240 + 82, 90, 28 } );
+        fheroes2::ButtonSprite btnMax = fheroes2::make3DSButton( _( "Max" ), { 214, 240 + 82, 90, 28 } );
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 24, 240 + 192, 128, 30 } );
+        fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 168, 240 + 192, 128, 30 } );
+
+        std::vector<fheroes2::ButtonSprite> fastButtons;
+        if ( freeSlots > 1 ) {
+            const int32_t count = freeSlots - 1;
+            const int32_t bw = 54;
+            const int32_t gap = 8;
+            const int32_t totalW = count * bw + ( count - 1 ) * gap;
+            const int32_t sx = ( 320 - totalW ) / 2;
+            for ( int32_t i = 0; i < count; ++i ) {
+                fastButtons.push_back( fheroes2::make3DSButton( std::to_string( i + 2 ), { sx + i * ( bw + gap ), 240 + 144, bw, 28 } ) );
+            }
+        }
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, troopName );
+            const fheroes2::Text prompt( _( "How many creatures do you wish to move?" ), fheroes2::FontType::normalWhite() );
+            prompt.draw( 24, 48, 352, display );
+
+            const fheroes2::Rect boxMove{ 28, 92, 162, 72 };
+            const fheroes2::Rect boxMax{ 210, 92, 162, 72 };
+            fheroes2::Fill( display, boxMove.x, boxMove.y, boxMove.width, boxMove.height, colorCardBg );
+            fheroes2::DrawRect( display, boxMove, colorGold );
+            fheroes2::Fill( display, boxMax.x, boxMax.y, boxMax.width, boxMax.height, colorCardBg );
+            fheroes2::DrawRect( display, boxMax, colorBronze );
+
+            const fheroes2::Text l1( fastSplitStacks > 0 ? _( "Even Split" ) : _( "Move" ), fheroes2::FontType::smallYellow() );
+            l1.draw( boxMove.x + ( boxMove.width - l1.width() ) / 2, boxMove.y + 12, display );
+            const fheroes2::Text v1( fastSplitStacks > 0 ? ( std::to_string( fastSplitStacks ) + " stacks" ) : std::to_string( val ), fheroes2::FontType::normalWhite() );
+            v1.draw( boxMove.x + ( boxMove.width - v1.width() ) / 2, boxMove.y + 38, display );
+
+            const fheroes2::Text l2( _( "Max Available" ), fheroes2::FontType::smallYellow() );
+            l2.draw( boxMax.x + ( boxMax.width - l2.width() ) / 2, boxMax.y + 12, display );
+            const fheroes2::Text v2( std::to_string( redistributeMax ), fheroes2::FontType::normalWhite() );
+            v2.draw( boxMax.x + ( boxMax.width - v2.width() ) / 2, boxMax.y + 38, display );
+
+            const fheroes2::Rect bar{ 40, 184, 320, 14 };
+            fheroes2::Fill( display, bar.x, bar.y, bar.width, bar.height, fheroes2::GetColorId( 14, 9, 6 ) );
+            const int32_t span = std::max<int32_t>( 1, redistributeMax );
+            const int32_t fillW = static_cast<int32_t>( static_cast<int64_t>( bar.width - 2 ) * val / span );
+            if ( fillW > 0 ) {
+                fheroes2::Fill( display, bar.x + 1, bar.y + 1, fillW, bar.height - 2, colorGold );
+            }
+            fheroes2::DrawRect( display, bar, colorBronze );
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Split Army" ) );
+            btnM10.draw();
+            btnM1.draw();
+            btnP1.draw();
+            btnP10.draw();
+            btnMin.draw();
+            btnHalf.draw();
+            btnMax.draw();
+
+            if ( !fastButtons.empty() ) {
+                const fheroes2::Text fsTxt( _( "Fast split evenly into:" ), fheroes2::FontType::smallYellow() );
+                fsTxt.draw( ( 320 - fsTxt.width() ) / 2, 240 + 124, display );
+                for ( size_t i = 0; i < fastButtons.size(); ++i ) {
+                    fastButtons[i].drawOnState( fastSplitStacks == static_cast<int32_t>( i + 2 ) );
+                }
+            }
+            btnOk.draw();
+            btnCancel.draw();
+        };
+
+        drawTop();
+        drawBottom();
+        display.render();
+
+        bool ok = false;
+        int pressedBtn = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_A | KEY_START ) ) {
+                ok = true;
+                break;
+            }
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                ok = false;
+                break;
+            }
+            if ( down & KEY_DLEFT ) {
+                val = std::clamp<int32_t>( val - 1, redistributeMin, redistributeMax );
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+            else if ( down & KEY_DRIGHT ) {
+                val = std::clamp<int32_t>( val + 1, redistributeMin, redistributeMax );
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+            else if ( down & KEY_DDOWN ) {
+                val = std::clamp<int32_t>( val - 10, redistributeMin, redistributeMax );
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+            else if ( down & KEY_DUP ) {
+                val = std::clamp<int32_t>( val + 10, redistributeMin, redistributeMax );
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+            else if ( down & KEY_L ) {
+                val = redistributeMin;
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+            else if ( down & KEY_R ) {
+                val = redistributeMax;
+                fastSplitStacks = 0;
+                dirty = true;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnM10.area() & pt ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnM1.area() & pt ) {
+                    pressedBtn = 1;
+                }
+                else if ( btnP1.area() & pt ) {
+                    pressedBtn = 2;
+                }
+                else if ( btnP10.area() & pt ) {
+                    pressedBtn = 3;
+                }
+                else if ( btnMin.area() & pt ) {
+                    pressedBtn = 4;
+                }
+                else if ( btnHalf.area() & pt ) {
+                    pressedBtn = 5;
+                }
+                else if ( btnMax.area() & pt ) {
+                    pressedBtn = 6;
+                }
+                else if ( btnOk.area() & pt ) {
+                    pressedBtn = 7;
+                }
+                else if ( btnCancel.area() & pt ) {
+                    pressedBtn = 8;
+                }
+                else {
+                    for ( size_t i = 0; i < fastButtons.size(); ++i ) {
+                        if ( fastButtons[i].area() & pt ) {
+                            fastSplitStacks = static_cast<int32_t>( i + 2 );
+                            dirty = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                const int action = pressedBtn;
+                pressedBtn = -1;
+                switch ( action ) {
+                case 0:
+                    val = std::clamp<int32_t>( val - 10, redistributeMin, redistributeMax );
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 1:
+                    val = std::clamp<int32_t>( val - 1, redistributeMin, redistributeMax );
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 2:
+                    val = std::clamp<int32_t>( val + 1, redistributeMin, redistributeMax );
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 3:
+                    val = std::clamp<int32_t>( val + 10, redistributeMin, redistributeMax );
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 4:
+                    val = redistributeMin;
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 5:
+                    val = redistributeMin + ( redistributeMax - redistributeMin ) / 2;
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 6:
+                    val = redistributeMax;
+                    fastSplitStacks = 0;
+                    dirty = true;
+                    break;
+                case 7:
+                    ok = true;
+                    exitNow = true;
+                    break;
+                case 8:
+                    ok = false;
+                    exitNow = true;
+                    break;
+                default:
+                    break;
+                }
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+
+        if ( !ok ) {
+            return 0;
+        }
+        redistributeCount = val;
+        if ( fastSplitStacks > 0 ) {
+            useFastSplit = true;
+            return fastSplitStacks;
+        }
+        useFastSplit = false;
+        return 2;
+    }
+#endif
     const int spacer = 10;
     const fheroes2::Text header( troopName, fheroes2::FontType::normalYellow() );
     const int32_t headerHeight = header.height() + 6;

@@ -39,6 +39,15 @@
 #include "ui_button.h"
 #include "ui_dialog.h"
 #include "ui_text.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <algorithm>
+#include <array>
+
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -106,6 +115,125 @@ int Dialog::SelectSkillFromArena()
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( false );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        const std::array<int, 3> skills = { Skill::Primary::ATTACK, Skill::Primary::DEFENSE, Skill::Primary::POWER };
+        const std::array<uint32_t, 3> baseIdx = { 0, 1, 2 };
+        const std::array<uint32_t, 3> selIdx = { 4, 5, 6 };
+
+        int sel = 0;
+        std::array<fheroes2::ButtonSprite, 3> btns = {
+            fheroes2::make3DSButton( std::string( Skill::Primary::String( skills[0] ) ) + " +2", { 32, 240 + 44, 256, 36 } ),
+            fheroes2::make3DSButton( std::string( Skill::Primary::String( skills[1] ) ) + " +2", { 32, 240 + 88, 256, 36 } ),
+            fheroes2::make3DSButton( std::string( Skill::Primary::String( skills[2] ) ) + " +2", { 32, 240 + 132, 256, 36 } ),
+        };
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 90, 240 + 184, 140, 32 } );
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Arena" ) );
+            const fheroes2::Text body(
+                _( "You enter the arena and face a pack of vicious lions. You handily defeat them, to the wild cheers of the crowd. Impressed by your skill, the aged trainer of gladiators agrees to train you in a skill of your choice." ),
+                fheroes2::FontType::smallWhite() );
+            body.draw( 20, 40, 360, display );
+
+            for ( int i = 0; i < 3; ++i ) {
+                const fheroes2::Rect card{ 26 + i * 120, 126, 108, 94 };
+                fheroes2::Fill( display, card.x, card.y, card.width, card.height, colorCardBg );
+                fheroes2::DrawRect( display, card, sel == i ? colorGold : colorBronze );
+                const fheroes2::Sprite & spr = Assets::getImage( ICN::XPRIMARY, sel == i ? selIdx[i] : baseIdx[i] );
+                fheroes2::drawFittedSprite3DS( spr, display, { card.x + 12, card.y + 8, 84, 62 } );
+                const fheroes2::Text lbl( Skill::Primary::String( skills[i] ), sel == i ? fheroes2::FontType::smallYellow() : fheroes2::FontType::smallWhite() );
+                lbl.draw( card.x + ( card.width - lbl.width() ) / 2, card.y + 74, display );
+            }
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Choose Skill (+2)" ) );
+            for ( int i = 0; i < 3; ++i ) {
+                btns[i].drawOnState( sel == i );
+            }
+            btnOk.draw();
+        };
+
+        drawTop();
+        drawBottom();
+        display.render();
+
+        int pressedOk = 0;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            bool dirty = false;
+            bool exitNow = false;
+
+            if ( down & ( KEY_DUP | KEY_DLEFT ) ) {
+                sel = ( sel + 2 ) % 3;
+                dirty = true;
+            }
+            else if ( down & ( KEY_DDOWN | KEY_DRIGHT ) ) {
+                sel = ( sel + 1 ) % 3;
+                dirty = true;
+            }
+            else if ( down & ( KEY_A | KEY_START ) ) {
+                break;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnOk.area() & pt ) {
+                    pressedOk = 1;
+                }
+                else {
+                    for ( int i = 0; i < 3; ++i ) {
+                        if ( btns[i].area() & pt ) {
+                            if ( sel == i ) {
+                                exitNow = true;
+                            }
+                            else {
+                                sel = i;
+                                dirty = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedOk ) {
+                pressedOk = 0;
+                exitNow = true;
+            }
+
+            if ( exitNow ) {
+                break;
+            }
+            if ( dirty ) {
+                drawTop();
+                drawBottom();
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return skills[sel];
+    }
+#endif
 
     fheroes2::Text title( _( "Arena" ), fheroes2::FontType::normalYellow() );
 

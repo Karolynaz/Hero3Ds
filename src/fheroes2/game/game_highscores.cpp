@@ -61,6 +61,16 @@
 #include "ui_tool.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 #ifdef WITH_DEBUG
 #include "logging.h"
@@ -238,7 +248,11 @@ namespace
         }
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    fheroes2::GameMode openHighScores( const bool isCampaign, const bool isInternalUpdate )
+#else
     fheroes2::GameMode openHighScores( const bool isCampaign, const bool isInternalUpdate, const fheroes2::StandardWindow & window )
+#endif
     {
         GameOver::Result & gameResult = GameOver::Result::Get();
 
@@ -347,6 +361,291 @@ namespace
 
         const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
+#if defined( TARGET_NINTENDO_3DS )
+        {
+#if defined( TARGET_NINTENDO_3DS )
+            (void)isDefaultScreenSize;
+            (void)isInternalUpdate;
+
+            const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+            const fheroes2::Scope3DSNativeDialog nativeScope( true );
+            fheroes2::set3DSDialogDimBackground( false );
+            fheroes2::set3DSDialogCancelable( true );
+            fheroes2::set3DSDialogCustomNav( true );
+
+            const auto & scores = isCampaign ? highScoreDataContainer.getHighScoresCampaign() : highScoreDataContainer.getHighScoresStandard();
+            const std::function<Monster( size_t )> getMonster
+                = isCampaign ? fheroes2::HighScoreDataContainer::getMonsterByDay : fheroes2::HighScoreDataContainer::getMonsterByRating;
+
+            const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+            const uint8_t colorSelBg = fheroes2::GetColorId( 0x4E, 0x2F, 0x14 );
+            const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+            const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+            const int32_t total = static_cast<int32_t>( scores.size() );
+            int32_t sel = ( selectedEntryIndex >= 0 && selectedEntryIndex < total ) ? selectedEntryIndex : 0;
+            int32_t scrollIdx = 0;
+            constexpr int32_t visibleRows = 6;
+            constexpr int32_t rowH = 24;
+            constexpr int32_t listX = 16;
+            constexpr int32_t listY = 240 + 36;
+            constexpr int32_t listW = 272;
+            constexpr int32_t listH = visibleRows * rowH;
+            const int32_t maxScrollIdx = std::max<int32_t>( 0, total - visibleRows );
+
+            const bool canSwitch = Game::isSuccessionWarsCampaignPresent();
+            fheroes2::ButtonSprite btnSwitch = fheroes2::make3DSButton( isCampaign ? _( "Standard" ) : _( "Campaign" ), { 16, 240 + 194, 138, 28 } );
+            fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 166, 240 + 194, 138, 28 } );
+            if ( !canSwitch ) {
+                btnSwitch.disable();
+            }
+
+            uint32_t animFrame = 0;
+            const fheroes2::Rect spotAnimArea{ 294, 42, 82, 80 };
+
+            const auto ensureVisible = [&]() {
+                if ( sel < scrollIdx ) {
+                    scrollIdx = sel;
+                }
+                else if ( sel >= scrollIdx + visibleRows ) {
+                    scrollIdx = sel - visibleRows + 1;
+                }
+                scrollIdx = std::clamp<int32_t>( scrollIdx, 0, maxScrollIdx );
+            };
+
+            const auto drawMonsterAnim = [&]() {
+                if ( scores.empty() ) {
+                    return;
+                }
+                fheroes2::Fill( display, spotAnimArea.x, spotAnimArea.y, spotAnimArea.width, spotAnimArea.height, fheroes2::GetColorId( 14, 9, 6 ) );
+                fheroes2::DrawRect( display, spotAnimArea, colorBronze );
+                const fheroes2::HighscoreData & data = scores[static_cast<size_t>( sel )];
+                const Monster monster = getMonster( data.rating );
+                const uint32_t baseIdx = monster.GetSpriteIndex() * 9;
+                const auto & seq = fheroes2::getMonsterAnimationSequence();
+                const uint32_t animIdx = seq[( animFrame + data.dayCount ) % seq.size()];
+                const fheroes2::Sprite & baseSpr = Assets::getImage( ICN::MINIMON, baseIdx );
+                const fheroes2::Sprite & secSpr = Assets::getImage( ICN::MINIMON, baseIdx + 1 + animIdx );
+                const int32_t cx = spotAnimArea.x + spotAnimArea.width / 2;
+                const int32_t cy = spotAnimArea.y + spotAnimArea.height / 2 + 10;
+                fheroes2::Blit( baseSpr, display, cx + baseSpr.x(), cy + baseSpr.y() );
+                fheroes2::Blit( secSpr, display, cx + secSpr.x(), cy + secSpr.y() );
+                fheroes2::Text mName( monster.GetName(), fheroes2::FontType::smallYellow() );
+                if ( mName.width() > spotAnimArea.width - 8 ) {
+                    mName.fitToOneRow( spotAnimArea.width - 8 );
+                }
+                mName.draw( spotAnimArea.x + ( spotAnimArea.width - mName.width() ) / 2, spotAnimArea.y + 4, display );
+            };
+
+            const auto drawTop = [&]() {
+                fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, isCampaign ? _( "Campaign High Scores" ) : _( "Standard High Scores" ) );
+                if ( scores.empty() ) {
+                    const fheroes2::Text emptyTxt( _( "No high scores recorded yet." ), fheroes2::FontType::normalWhite() );
+                    emptyTxt.draw( ( 400 - emptyTxt.width() ) / 2, 112, display );
+                    return;
+                }
+
+                const fheroes2::Rect spot{ 16, 36, 368, 92 };
+                fheroes2::Fill( display, spot.x, spot.y, spot.width, spot.height, colorCardBg );
+                fheroes2::DrawRect( display, spot, colorGold );
+
+                const fheroes2::HighscoreData & cur = scores[static_cast<size_t>( sel )];
+                const fheroes2::SupportedLanguage lang = fheroes2::getLanguageFromAbbreviation( cur.languageAbbreviation );
+                fheroes2::Text rankPlayer( "#" + std::to_string( sel + 1 ) + "  " + cur.playerName, fheroes2::FontType::normalYellow(), lang );
+                if ( rankPlayer.width() > 266 ) {
+                    rankPlayer.fitToOneRow( 266 );
+                }
+                rankPlayer.draw( spot.x + 10, spot.y + 10, display );
+
+                fheroes2::Text scenTxt( cur.scenarioName, fheroes2::FontType::normalWhite(), lang );
+                if ( scenTxt.width() > 266 ) {
+                    scenTxt.fitToOneRow( 266 );
+                }
+                scenTxt.draw( spot.x + 10, spot.y + 34, display );
+
+                const std::string stats = std::string( _( "Days: " ) ) + std::to_string( cur.dayCount ) + "    " + _( "Rating: " ) + std::to_string( cur.rating );
+                const fheroes2::Text sTxt( stats, fheroes2::FontType::smallYellow() );
+                sTxt.draw( spot.x + 10, spot.y + 62, display );
+
+                drawMonsterAnim();
+
+                const fheroes2::Rect table{ 16, 134, 368, 92 };
+                fheroes2::Fill( display, table.x, table.y, table.width, table.height, colorCardBg );
+                fheroes2::DrawRect( display, table, colorBronze );
+
+                int32_t start = std::clamp<int32_t>( sel - 1, 0, std::max<int32_t>( 0, total - 4 ) );
+                for ( int32_t i = 0; i < 4 && start + i < total; ++i ) {
+                    const int32_t idx = start + i;
+                    const fheroes2::HighscoreData & d = scores[static_cast<size_t>( idx )];
+                    const fheroes2::SupportedLanguage dLang = fheroes2::getLanguageFromAbbreviation( d.languageAbbreviation );
+                    const fheroes2::Rect r{ table.x + 2, table.y + 4 + i * 21, table.width - 4, 19 };
+                    if ( idx == sel ) {
+                        fheroes2::Fill( display, r.x, r.y, r.width, r.height, colorSelBg );
+                        fheroes2::DrawRect( display, r, colorGold );
+                    }
+                    const fheroes2::FontType fnt = ( idx == sel || idx == selectedEntryIndex ) ? fheroes2::FontType::smallYellow() : fheroes2::FontType::smallWhite();
+                    fheroes2::Text c1( "#" + std::to_string( idx + 1 ), fnt );
+                    c1.draw( r.x + 6, r.y + 4, display );
+                    fheroes2::Text c2( d.playerName, fnt, dLang );
+                    if ( c2.width() > 96 ) {
+                        c2.fitToOneRow( 96 );
+                    }
+                    c2.draw( r.x + 32, r.y + 4, display );
+                    fheroes2::Text c3( d.scenarioName, fnt, dLang );
+                    if ( c3.width() > 130 ) {
+                        c3.fitToOneRow( 130 );
+                    }
+                    c3.draw( r.x + 134, r.y + 4, display );
+                    fheroes2::Text c4( std::to_string( d.dayCount ) + "d", fnt );
+                    c4.draw( r.x + 280, r.y + 4, display );
+                    fheroes2::Text c5( std::to_string( d.rating ), fnt );
+                    c5.draw( r.x + r.width - 8 - c5.width(), r.y + 4, display );
+                }
+            };
+
+            const auto drawBottom = [&]() {
+                fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Rankings" ) );
+                fheroes2::Fill( display, listX - 1, listY - 1, listW + 2, listH + 2, colorCardBg );
+                fheroes2::DrawRect( display, { listX - 1, listY - 1, listW + 2, listH + 2 }, colorBronze );
+
+                for ( int32_t i = 0; i < visibleRows; ++i ) {
+                    const int32_t idx = scrollIdx + i;
+                    if ( idx >= total ) {
+                        break;
+                    }
+                    const fheroes2::HighscoreData & d = scores[static_cast<size_t>( idx )];
+                    const fheroes2::SupportedLanguage dLang = fheroes2::getLanguageFromAbbreviation( d.languageAbbreviation );
+                    const fheroes2::Rect rowRect{ listX, listY + i * rowH, listW, rowH };
+                    const bool isSel = ( idx == sel );
+                    fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, isSel ? colorSelBg : colorCardBg );
+                    if ( isSel ) {
+                        fheroes2::DrawRect( display, rowRect, colorGold );
+                    }
+                    const fheroes2::FontType fnt = ( isSel || idx == selectedEntryIndex ) ? fheroes2::FontType::normalYellow() : fheroes2::FontType::normalWhite();
+                    fheroes2::Text leftTxt( "#" + std::to_string( idx + 1 ) + "  " + d.playerName, fnt, dLang );
+                    const fheroes2::Text rightTxt( std::to_string( d.rating ), fnt );
+                    const int32_t maxLeftW = listW - rightTxt.width() - 20;
+                    if ( leftTxt.width() > maxLeftW && maxLeftW > 20 ) {
+                        leftTxt.fitToOneRow( maxLeftW );
+                    }
+                    leftTxt.draw( rowRect.x + 6, rowRect.y + ( rowH - leftTxt.height() ) / 2 + 1, display );
+                    rightTxt.draw( rowRect.x + rowRect.width - 6 - rightTxt.width(), rowRect.y + ( rowH - rightTxt.height() ) / 2 + 1, display );
+                }
+
+                if ( maxScrollIdx > 0 ) {
+                    fheroes2::draw3DSScrollbar( display, { 294, listY, 10, listH }, scrollIdx, maxScrollIdx, visibleRows, total );
+                }
+                btnSwitch.draw();
+                btnExit.draw();
+            };
+
+            ensureVisible();
+            drawTop();
+            drawBottom();
+            display.render();
+
+            fheroes2::Time frameTimer;
+            int prevDir = 0;
+            double dirRepeat = 0.0;
+            int pressedBtn = -1;
+            LocalEvent & le = LocalEvent::Get();
+            le.reset();
+
+            fheroes2::GameMode nextMode = fheroes2::GameMode::MAIN_MENU;
+            while ( le.HandleEvents() ) {
+                const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+                frameTimer.reset();
+
+                const uint32_t down = hidKeysDown();
+                const uint32_t held = hidKeysHeld();
+                circlePosition cpad{};
+                hidCircleRead( &cpad );
+
+                bool dirty = false;
+                bool exitNow = false;
+
+                if ( down & ( KEY_B | KEY_SELECT ) ) {
+                    nextMode = fheroes2::GameMode::MAIN_MENU;
+                    exitNow = true;
+                }
+                else if ( canSwitch && ( down & ( KEY_L | KEY_R | KEY_X ) ) ) {
+                    nextMode = isCampaign ? fheroes2::GameMode::HIGHSCORES_STANDARD : fheroes2::GameMode::HIGHSCORES_CAMPAIGN;
+                    exitNow = true;
+                }
+
+                const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+                const int stickDir = ( cpad.dy > 60 ) ? -1 : ( ( cpad.dy < -60 ) ? 1 : 0 );
+                const int dir = dpadDir ? dpadDir : stickDir;
+                if ( dir != 0 && total > 0 ) {
+                    dirRepeat += dt;
+                    if ( dir != prevDir || dirRepeat >= 0.22 ) {
+                        const int32_t next = std::clamp<int32_t>( sel + dir, 0, total - 1 );
+                        if ( next != sel ) {
+                            sel = next;
+                            ensureVisible();
+                            dirty = true;
+                        }
+                        dirRepeat = ( dir == prevDir ) ? 0.12 : 0.0;
+                    }
+                }
+                else {
+                    dirRepeat = 0.0;
+                }
+                prevDir = dir;
+
+                if ( down & KEY_TOUCH ) {
+                    touchPosition tp{};
+                    hidTouchRead( &tp );
+                    const fheroes2::Point pt( tp.px, tp.py + 240 );
+                    if ( canSwitch && ( btnSwitch.area() & pt ) ) {
+                        pressedBtn = 0;
+                    }
+                    else if ( btnExit.area() & pt ) {
+                        pressedBtn = 1;
+                    }
+                    else if ( pt.x >= listX && pt.x < listX + listW && pt.y >= listY && pt.y < listY + listH ) {
+                        const int32_t idx = scrollIdx + ( pt.y - listY ) / rowH;
+                        if ( idx >= 0 && idx < total && idx != sel ) {
+                            sel = idx;
+                            ensureVisible();
+                            dirty = true;
+                        }
+                    }
+                }
+                else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                    const int action = pressedBtn;
+                    pressedBtn = -1;
+                    if ( action == 0 && canSwitch ) {
+                        nextMode = isCampaign ? fheroes2::GameMode::HIGHSCORES_STANDARD : fheroes2::GameMode::HIGHSCORES_CAMPAIGN;
+                        exitNow = true;
+                    }
+                    else if ( action == 1 ) {
+                        nextMode = fheroes2::GameMode::MAIN_MENU;
+                        exitNow = true;
+                    }
+                }
+
+                if ( exitNow ) {
+                    break;
+                }
+
+                if ( dirty ) {
+                    drawTop();
+                    drawBottom();
+                    display.render();
+                }
+                else if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
+                    ++animFrame;
+                    drawMonsterAnim();
+                    display.render( spotAnimArea );
+                }
+            }
+
+            screenRestorer.restore();
+            display.render();
+            return nextMode;
+        }
+#else
         const fheroes2::Sprite & back = Assets::getImage( ICN::HSBKG, 0 );
 
         const fheroes2::Point top{ ( display.width() - back.width() ) / 2, ( display.height() - back.height() ) / 2 };
@@ -452,6 +751,7 @@ namespace
         }
 
         return fheroes2::GameMode::QUIT_GAME;
+#endif
     }
 }
 
@@ -460,10 +760,16 @@ fheroes2::GameMode Game::DisplayHighScores( bool isCampaign )
     fheroes2::GameMode returnValue{ fheroes2::GameMode::HIGHSCORES_STANDARD };
     bool isInternalUpdate{ false };
 
+#if !defined( TARGET_NINTENDO_3DS )
     const fheroes2::StandardWindow window( fheroes2::Display::DEFAULT_WIDTH, fheroes2::Display::DEFAULT_HEIGHT, false );
+#endif
 
     while ( returnValue == fheroes2::GameMode::HIGHSCORES_STANDARD || returnValue == fheroes2::GameMode::HIGHSCORES_CAMPAIGN ) {
+#if defined( TARGET_NINTENDO_3DS )
+        returnValue = openHighScores( isCampaign, isInternalUpdate );
+#else
         returnValue = openHighScores( isCampaign, isInternalUpdate, window );
+#endif
         isInternalUpdate = true;
         isCampaign = ( returnValue == fheroes2::GameMode::HIGHSCORES_CAMPAIGN );
     }

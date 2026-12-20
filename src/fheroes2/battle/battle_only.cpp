@@ -63,6 +63,17 @@
 #include "ui_text.h"
 #include "ui_window.h"
 #include "world.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -268,20 +279,6 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     fheroes2::Display & display = fheroes2::Display::instance();
-    const fheroes2::StandardWindow frameborder( fheroes2::Display::DEFAULT_WIDTH, fheroes2::Display::DEFAULT_HEIGHT, true, display );
-#if defined( TARGET_NINTENDO_3DS )
-    const fheroes2::Scope3DSCastleView battleOnlyView3DS( true );
-#endif
-
-    const fheroes2::Point windowOffset( frameborder.activeArea().x, frameborder.activeArea().y );
-
-    const fheroes2::Text dialogTitle( _( "Battle Only" ), fheroes2::FontType::normalYellow() );
-    dialogTitle.drawInRoi( windowOffset.x + ( frameborder.activeArea().width - dialogTitle.width() ) / 2, windowOffset.y + 7, display, frameborder.activeArea() );
-
-    for ( size_t i = 0; i < armyInfo.size(); ++i ) {
-        armyInfo[i].portraitRoi = { windowOffset.x + heroPortraitInternalArea[i].x, windowOffset.y + heroPortraitInternalArea[i].y, heroPortraitInternalArea[i].width,
-                                    heroPortraitInternalArea[i].height };
-    }
 
     armyInfo[0].player.SetControl( armyInfo[0].controlType );
     armyInfo[1].player.SetControl( armyInfo[1].controlType );
@@ -314,6 +311,615 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
     }
     else {
         _terrainType = _backupTerrainType;
+    }
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        for ( auto & info : armyInfo ) {
+            if ( info.hero != nullptr ) {
+                info.hero->GetSecondarySkills().FillMax( Skill::Secondary() );
+                info.hero->SetSpellPoints( info.hero->GetMaxSpellPoints() );
+            }
+        }
+
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorSelBg = fheroes2::GetColorId( 0x4E, 0x2F, 0x14 );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        int activeSide = 0;
+        int32_t sel = 0;
+        int32_t scrollIdx = 0;
+        constexpr int32_t visibleRows = 5;
+        constexpr int32_t rowH = 24;
+        constexpr int32_t listX = 14;
+        constexpr int32_t listY = 240 + 64;
+        constexpr int32_t listW = 278;
+        constexpr int32_t listH = visibleRows * rowH;
+
+        fheroes2::ButtonSprite btnTabAtt = fheroes2::make3DSButton( _( "Attacker" ), { 14, 240 + 34, 142, 24 } );
+        fheroes2::ButtonSprite btnTabDef = fheroes2::make3DSButton( _( "Defender" ), { 164, 240 + 34, 142, 24 } );
+        fheroes2::ButtonSprite btnStart = fheroes2::make3DSButton( _( "Start" ), { 14, 240 + 196, 94, 28 } );
+        fheroes2::ButtonSprite btnReset = fheroes2::make3DSButton( _( "Reset" ), { 113, 240 + 196, 94, 28 } );
+        fheroes2::ButtonSprite btnExit = fheroes2::make3DSButton( _( "Exit" ), { 212, 240 + 196, 94, 28 } );
+
+        const auto armiesValid = [&]() -> bool {
+            const Army & a0 = armyInfo[0].hero ? armyInfo[0].hero->GetArmy() : armyInfo[0].monster;
+            const Army & a1 = armyInfo[1].hero ? armyInfo[1].hero->GetArmy() : armyInfo[1].monster;
+            return a0.isValid() && a1.isValid();
+        };
+
+        const auto getTerrainName = [&]() -> std::string {
+            return ( _terrainType == Maps::Ground::UNKNOWN ) ? std::string( _( "Random" ) ) : std::string( Maps::Ground::String( _terrainType ) );
+        };
+
+        struct MenuEntry
+        {
+            std::string label;
+            bool enabled;
+            int action;
+        };
+
+        const auto buildMenu = [&]() -> std::vector<MenuEntry> {
+            const ArmyInfo & info = armyInfo[static_cast<size_t>( activeSide )];
+            const bool hasHero = ( info.hero != nullptr );
+            std::vector<MenuEntry> items;
+            items.push_back( { hasHero ? ( std::string( _( "Hero: " ) ) + info.hero->GetName() ) : std::string( _( "Select Hero" ) ), true, 0 } );
+            if ( activeSide == 1 && hasHero ) {
+                items.push_back( { _( "Clear Hero (Monsters)" ), true, 1 } );
+            }
+            items.push_back( { _( "Edit Army (5 Slots)" ), true, 2 } );
+            items.push_back( { _( "Primary Skills" ), hasHero, 3 } );
+            items.push_back( { _( "Secondary Skills" ), hasHero, 4 } );
+            items.push_back( { _( "Artifacts" ), hasHero, 5 } );
+            if ( activeSide == 1 && hasHero ) {
+                items.push_back( { std::string( _( "Control: " ) ) + ( info.player.isControlAI() ? _( "AI" ) : _( "Human" ) ), true, 6 } );
+            }
+            items.push_back( { std::string( _( "Terrain: " ) ) + getTerrainName(), true, 7 } );
+            return items;
+        };
+
+        const auto drawCard = [&]( const int idx, const fheroes2::Rect & card ) {
+            const ArmyInfo & info = armyInfo[static_cast<size_t>( idx )];
+            const bool isActive = ( idx == activeSide );
+            fheroes2::Fill( display, card.x, card.y, card.width, card.height, colorCardBg );
+            fheroes2::DrawRect( display, card, isActive ? colorGold : colorBronze );
+
+            const std::string role = ( idx == 0 ) ? std::string( _( "Attacker (Human)" ) )
+                                                  : ( std::string( _( "Defender (" ) ) + ( info.hero && info.player.isControlHuman() ? _( "Human)" ) : _( "AI)" ) ) );
+            const fheroes2::Text roleTxt( role, fheroes2::FontType::smallYellow() );
+            roleTxt.draw( card.x + 6, card.y + 4, display );
+
+            const Army & army = info.hero ? info.hero->GetArmy() : info.monster;
+            const fheroes2::Rect portRect{ card.x + 6, card.y + 20, 44, 38 };
+            fheroes2::Fill( display, portRect.x, portRect.y, portRect.width, portRect.height, fheroes2::GetColorId( 14, 9, 6 ) );
+            fheroes2::DrawRect( display, portRect, colorBronze );
+            if ( info.hero != nullptr ) {
+                const fheroes2::Sprite & port = info.hero->GetPortrait( PORT_MEDIUM );
+                if ( !port.empty() ) {
+                    fheroes2::drawFittedSprite3DS( port, display, { portRect.x + 1, portRect.y + 1, portRect.width - 2, portRect.height - 2 } );
+                }
+                fheroes2::Text nameTxt( info.hero->GetName(), fheroes2::FontType::normalWhite() );
+                if ( nameTxt.width() > card.width - 60 ) {
+                    nameTxt.fitToOneRow( card.width - 60 );
+                }
+                nameTxt.draw( card.x + 56, card.y + 19, display );
+                const fheroes2::Text raceTxt( Race::String( info.hero->GetRace() ), fheroes2::FontType::smallWhite() );
+                raceTxt.draw( card.x + 56, card.y + 34, display );
+                const std::string stats = "A:" + std::to_string( info.hero->GetAttack() ) + " D:" + std::to_string( info.hero->GetDefense() )
+                                          + " P:" + std::to_string( info.hero->GetPower() ) + " K:" + std::to_string( info.hero->GetKnowledge() );
+                const fheroes2::Text statsTxt( stats, fheroes2::FontType::smallYellow() );
+                statsTxt.draw( card.x + 56, card.y + 47, display );
+            }
+            else {
+                const Troop * first = army.GetFirstValid();
+                if ( first && first->isValid() ) {
+                    const fheroes2::Sprite & mSpr = Assets::getImage( ICN::MONS32, first->GetSpriteIndex() );
+                    fheroes2::drawFittedSprite3DS( mSpr, display, { portRect.x + 2, portRect.y + 2, portRect.width - 4, portRect.height - 4 } );
+                }
+                const fheroes2::Text nameTxt( _( "Monsters" ), fheroes2::FontType::normalWhite() );
+                nameTxt.draw( card.x + 56, card.y + 25, display );
+                const fheroes2::Text subTxt( _( "No Hero" ), fheroes2::FontType::smallWhite() );
+                subTxt.draw( card.x + 56, card.y + 42, display );
+            }
+
+            fheroes2::DrawRect( display, { card.x + 6, card.y + 63, card.width - 12, 1 }, colorBronze );
+            for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+                const Troop * tr = army.GetTroop( s );
+                std::string line;
+                if ( tr && tr->isValid() ) {
+                    line = std::to_string( tr->GetCount() ) + " " + tr->GetName();
+                }
+                else {
+                    line = _( "(empty)" );
+                }
+                fheroes2::Text tTxt( std::move( line ), ( tr && tr->isValid() ) ? fheroes2::FontType::smallWhite() : fheroes2::FontType::smallWhite() );
+                if ( tTxt.width() > card.width - 16 ) {
+                    tTxt.fitToOneRow( card.width - 16 );
+                }
+                tTxt.draw( card.x + 8, card.y + 69 + static_cast<int32_t>( s ) * 15, display );
+            }
+
+            if ( info.hero != nullptr ) {
+                int skillCount = 0;
+                for ( const auto & sk : info.hero->GetSecondarySkills().ToVector() ) {
+                    if ( sk.isValid() ) {
+                        ++skillCount;
+                    }
+                }
+                int artCount = 0;
+                for ( const auto & art : info.hero->GetBagArtifacts() ) {
+                    if ( art.isValid() ) {
+                        ++artCount;
+                    }
+                }
+                const std::string footer = "SP:" + std::to_string( info.hero->GetMaxSpellPoints() ) + "  Sk:" + std::to_string( skillCount )
+                                           + "  Art:" + std::to_string( artCount );
+                const fheroes2::Text fTxt( footer, fheroes2::FontType::smallYellow() );
+                fTxt.draw( card.x + 8, card.y + 148, display );
+            }
+        };
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Battle Only" ) );
+            drawCard( 0, { 12, 34, 184, 166 } );
+            drawCard( 1, { 204, 34, 184, 166 } );
+
+            const uint32_t imageIndex
+                = Maps::Ground::getRandomTerrainImageIndex( _terrainType == Maps::Ground::UNKNOWN ? Maps::Ground::SWAMP : _terrainType, false );
+            const auto & terrainSprite = Assets::getTileImage( TIL::GROUND32, imageIndex, 0 );
+            fheroes2::drawFittedSprite3DS( terrainSprite, display, { 14, 205, 22, 22 } );
+            fheroes2::DrawRect( display, { 13, 204, 24, 24 }, colorBronze );
+            const fheroes2::Text tTxt( std::string( _( "Terrain: " ) ) + getTerrainName(), fheroes2::FontType::smallYellow() );
+            tTxt.draw( 42, 211, display );
+
+            const fheroes2::Text hint( _( "L/R: Switch Side" ), fheroes2::FontType::smallWhite() );
+            hint.draw( 386 - hint.width(), 211, display );
+        };
+
+        const auto drawBottom = [&]( const std::vector<MenuEntry> & items ) {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, activeSide == 0 ? _( "Attacker Setup" ) : _( "Defender Setup" ) );
+
+            btnTabAtt.drawOnState( activeSide == 0 );
+            btnTabDef.drawOnState( activeSide == 1 );
+
+            const int32_t maxScrollIdx = std::max<int32_t>( 0, static_cast<int32_t>( items.size() ) - visibleRows );
+            sel = std::clamp<int32_t>( sel, 0, std::max<int32_t>( 0, static_cast<int32_t>( items.size() ) - 1 ) );
+            if ( sel < scrollIdx ) {
+                scrollIdx = sel;
+            }
+            else if ( sel >= scrollIdx + visibleRows ) {
+                scrollIdx = sel - visibleRows + 1;
+            }
+            scrollIdx = std::clamp<int32_t>( scrollIdx, 0, maxScrollIdx );
+
+            fheroes2::Fill( display, listX - 1, listY - 1, listW + 2, listH + 2, colorCardBg );
+            fheroes2::DrawRect( display, { listX - 1, listY - 1, listW + 2, listH + 2 }, colorBronze );
+
+            for ( int32_t i = 0; i < visibleRows; ++i ) {
+                const int32_t idx = scrollIdx + i;
+                if ( idx >= static_cast<int32_t>( items.size() ) ) {
+                    break;
+                }
+                const MenuEntry & entry = items[static_cast<size_t>( idx )];
+                const fheroes2::Rect rowRect{ listX, listY + i * rowH, listW, rowH };
+                const bool isSel = ( idx == sel );
+                fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, isSel ? colorSelBg : colorCardBg );
+                if ( isSel ) {
+                    fheroes2::DrawRect( display, rowRect, colorGold );
+                }
+                fheroes2::Text txt( entry.label, !entry.enabled ? fheroes2::FontType::smallWhite()
+                                                 : isSel         ? fheroes2::FontType::normalYellow()
+                                                                 : fheroes2::FontType::normalWhite() );
+                if ( txt.width() > listW - 14 ) {
+                    txt.fitToOneRow( listW - 14 );
+                }
+                txt.draw( rowRect.x + 6, rowRect.y + ( rowH - txt.height() ) / 2 + 1, display );
+            }
+
+            if ( maxScrollIdx > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 296, listY, 10, listH }, scrollIdx, maxScrollIdx, visibleRows, static_cast<int32_t>( items.size() ) );
+            }
+
+            if ( armiesValid() ) {
+                btnStart.enable();
+            }
+            else {
+                btnStart.disable();
+            }
+            btnStart.draw();
+            btnReset.draw();
+            btnExit.draw();
+        };
+
+        auto items = buildMenu();
+        drawTop();
+        drawBottom( items );
+        display.render();
+
+        bool result = false;
+        fheroes2::Time frameTimer;
+        int prevDir = 0;
+        double dirRepeat = 0.0;
+        int pressedBtn = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        const auto runAction = [&]( const int action ) -> bool {
+            ArmyInfo & first = armyInfo[static_cast<size_t>( activeSide )];
+            const ArmyInfo & second = armyInfo[static_cast<size_t>( 1 - activeSide )];
+
+            if ( action == 0 ) {
+                const int hid = Dialog::selectHeroes( first.hero ? first.hero->GetID() : Heroes::UNKNOWN );
+                if ( second.hero && hid == second.hero->GetID() ) {
+                    fheroes2::showStandardTextMessage( _( "Error" ), _( "Please select another hero." ), Dialog::OK );
+                }
+                else if ( hid != Heroes::UNKNOWN ) {
+                    first.hero = world.GetHeroes( hid );
+                    if ( first.hero ) {
+                        first.hero->GetSecondarySkills().FillMax( Skill::Secondary() );
+                        first.hero->SetSpellPoints( first.hero->GetMaxSpellPoints() );
+                        first.monster.Reset();
+                        first.monster.GetTroop( 0 )->Set( defaultMonster );
+                    }
+                }
+            }
+            else if ( action == 1 && activeSide == 1 ) {
+                first.hero = nullptr;
+                first.player.SetControl( CONTROL_AI );
+                if ( !first.monster.isValid() ) {
+                    first.monster.GetTroop( 0 )->Set( defaultMonster );
+                }
+            }
+            else if ( action == 2 ) {
+                Army & army = first.hero ? first.hero->GetArmy() : first.monster;
+                int slotFocus = 0;
+                while ( true ) {
+                    std::vector<std::string> slotLabels;
+                    slotLabels.reserve( ARMYMAXTROOPS );
+                    for ( size_t s = 0; s < ARMYMAXTROOPS; ++s ) {
+                        const Troop * tr = army.GetTroop( s );
+                        std::string lbl = std::string( _( "Slot " ) ) + std::to_string( s + 1 ) + ": ";
+                        if ( tr && tr->isValid() ) {
+                            lbl += std::to_string( tr->GetCount() ) + " " + tr->GetName();
+                        }
+                        else {
+                            lbl += _( "(empty)" );
+                        }
+                        slotLabels.push_back( std::move( lbl ) );
+                    }
+                    const int slot = fheroes2::show3DSMenu( _( "Edit Army" ), slotLabels, {}, true, _( "Select a slot to edit monster and count." ), slotFocus );
+                    if ( slot < 0 ) {
+                        break;
+                    }
+                    slotFocus = slot;
+                    Troop * tr = army.GetTroop( static_cast<size_t>( slot ) );
+                    if ( !tr ) {
+                        continue;
+                    }
+                    const bool occupied = tr->isValid();
+                    int editMode = 0;
+                    if ( occupied ) {
+                        editMode = fheroes2::show3DSMenu( tr->GetName(), { _( "Change Monster / Count" ), _( "Change Count Only" ), _( "Clear Slot" ) }, {}, true );
+                        if ( editMode < 0 ) {
+                            continue;
+                        }
+                    }
+                    if ( editMode == 2 ) {
+                        tr->Reset();
+                        continue;
+                    }
+                    Monster mon = tr->isValid() ? Monster( tr->GetID() ) : Monster( Monster::PEASANT );
+                    if ( editMode == 0 ) {
+                        const Monster chosen = Dialog::selectMonster( mon.GetID() );
+                        if ( !chosen.isValid() ) {
+                            continue;
+                        }
+                        mon = chosen;
+                    }
+                    int32_t cnt = tr->isValid() ? static_cast<int32_t>( tr->GetCount() ) : 10;
+                    if ( Dialog::SelectCount( mon.GetName(), 1, 65000, cnt, 1 ) ) {
+                        tr->Set( mon, static_cast<uint32_t>( std::max<int32_t>( 1, cnt ) ) );
+                    }
+                }
+            }
+            else if ( action == 3 && first.hero != nullptr ) {
+                int sFocus = 0;
+                while ( true ) {
+                    const std::vector<std::string> sLabels = {
+                        std::string( _( "Attack: " ) ) + std::to_string( first.hero->getAttackBaseValue() ),
+                        std::string( _( "Defense: " ) ) + std::to_string( first.hero->getDefenseBaseValue() ),
+                        std::string( _( "Spell Power: " ) ) + std::to_string( first.hero->getPowerBaseValue() ),
+                        std::string( _( "Knowledge: " ) ) + std::to_string( first.hero->getKnowledgeBaseValue() ),
+                    };
+                    const int sIdx = fheroes2::show3DSMenu( _( "Primary Skills" ), sLabels, {}, true, _( "Select a primary skill to adjust." ), sFocus );
+                    if ( sIdx < 0 ) {
+                        break;
+                    }
+                    sFocus = sIdx;
+                    int32_t val = 0;
+                    const char * sName = "";
+                    if ( sIdx == 0 ) {
+                        val = first.hero->getAttackBaseValue();
+                        sName = _( "Attack" );
+                    }
+                    else if ( sIdx == 1 ) {
+                        val = first.hero->getDefenseBaseValue();
+                        sName = _( "Defense" );
+                    }
+                    else if ( sIdx == 2 ) {
+                        val = first.hero->getPowerBaseValue();
+                        sName = _( "Spell Power" );
+                    }
+                    else {
+                        val = first.hero->getKnowledgeBaseValue();
+                        sName = _( "Knowledge" );
+                    }
+                    if ( Dialog::SelectCount( sName, 0, 99, val, 1 ) ) {
+                        if ( sIdx == 0 ) {
+                            first.hero->setAttackBaseValue( val );
+                        }
+                        else if ( sIdx == 1 ) {
+                            first.hero->setDefenseBaseValue( val );
+                        }
+                        else if ( sIdx == 2 ) {
+                            first.hero->setPowerBaseValue( val );
+                        }
+                        else {
+                            first.hero->setKnowledgeBaseValue( val );
+                        }
+                        first.hero->SetSpellPoints( first.hero->GetMaxSpellPoints() );
+                    }
+                }
+            }
+            else if ( action == 4 && first.hero != nullptr ) {
+                int sFocus = 0;
+                auto & vec = first.hero->GetSecondarySkills().ToVector();
+                while ( true ) {
+                    std::vector<std::string> sLabels;
+                    sLabels.reserve( vec.size() );
+                    for ( size_t s = 0; s < vec.size(); ++s ) {
+                        sLabels.push_back( std::string( _( "Slot " ) ) + std::to_string( s + 1 ) + ": " + ( vec[s].isValid() ? vec[s].GetName() : _( "(empty)" ) ) );
+                    }
+                    const int sIdx = fheroes2::show3DSMenu( _( "Secondary Skills" ), sLabels, {}, true, _( "Select a secondary skill slot." ), sFocus );
+                    if ( sIdx < 0 ) {
+                        break;
+                    }
+                    sFocus = sIdx;
+                    Skill::Secondary & slotSkill = vec[static_cast<size_t>( sIdx )];
+                    int mode = 0;
+                    if ( slotSkill.isValid() ) {
+                        mode = fheroes2::show3DSMenu( slotSkill.GetName(), { _( "Replace Skill" ), _( "Remove Skill" ) }, {}, true );
+                        if ( mode < 0 ) {
+                            continue;
+                        }
+                    }
+                    if ( mode == 1 ) {
+                        slotSkill.Reset();
+                    }
+                    else {
+                        const Skill::Secondary prev = slotSkill;
+                        slotSkill.Reset();
+                        const Skill::Secondary chosen = Dialog::selectSecondarySkill( *first.hero );
+                        if ( chosen.isValid() ) {
+                            slotSkill = chosen;
+                        }
+                        else {
+                            slotSkill = prev;
+                        }
+                    }
+                }
+            }
+            else if ( action == 5 && first.hero != nullptr ) {
+                int aFocus = 0;
+                auto & bag = first.hero->GetBagArtifacts();
+                while ( true ) {
+                    std::vector<std::string> aLabels;
+                    aLabels.reserve( bag.size() );
+                    for ( size_t a = 0; a < bag.size(); ++a ) {
+                        aLabels.push_back( std::string( _( "Slot " ) ) + std::to_string( a + 1 ) + ": " + ( bag[a].isValid() ? bag[a].GetName() : _( "(empty)" ) ) );
+                    }
+                    const int aIdx = fheroes2::show3DSMenu( _( "Artifacts" ), aLabels, {}, true, _( "Select an artifact slot." ), aFocus );
+                    if ( aIdx < 0 ) {
+                        break;
+                    }
+                    aFocus = aIdx;
+                    Artifact & slotArt = bag[static_cast<size_t>( aIdx )];
+                    int mode = 0;
+                    if ( slotArt.isValid() ) {
+                        mode = fheroes2::show3DSMenu( slotArt.GetName(), { _( "Replace Artifact" ), _( "Remove Artifact" ) }, {}, true );
+                        if ( mode < 0 ) {
+                            continue;
+                        }
+                    }
+                    if ( mode == 1 ) {
+                        slotArt.Reset();
+                    }
+                    else {
+                        const Artifact chosen = Dialog::selectArtifact( slotArt.GetID(), false );
+                        if ( chosen.isValid() ) {
+                            slotArt = chosen;
+                        }
+                    }
+                    first.hero->SetSpellPoints( first.hero->GetMaxSpellPoints() );
+                }
+            }
+            else if ( action == 6 && activeSide == 1 && first.hero != nullptr ) {
+                first.player.SetControl( first.player.isControlAI() ? CONTROL_HUMAN : CONTROL_AI );
+            }
+            else if ( action == 7 ) {
+                _terrainType = getNextTerrain( _terrainType );
+            }
+
+            fheroes2::set3DSDialogDimBackground( false );
+            fheroes2::set3DSDialogCancelable( true );
+            fheroes2::set3DSDialogCustomNav( true );
+            le.reset();
+            return true;
+        };
+
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            bool dirty = false;
+            bool exitLoop = false;
+
+            if ( down & KEY_B ) {
+                break;
+            }
+            if ( ( down & KEY_START ) && armiesValid() ) {
+                result = true;
+                break;
+            }
+            if ( down & KEY_L ) {
+                if ( activeSide != 0 ) {
+                    activeSide = 0;
+                    sel = 0;
+                    scrollIdx = 0;
+                    dirty = true;
+                }
+            }
+            else if ( down & KEY_R ) {
+                if ( activeSide != 1 ) {
+                    activeSide = 1;
+                    sel = 0;
+                    scrollIdx = 0;
+                    dirty = true;
+                }
+            }
+            else if ( down & KEY_A ) {
+                if ( sel >= 0 && static_cast<size_t>( sel ) < items.size() && items[static_cast<size_t>( sel )].enabled ) {
+                    dirty = runAction( items[static_cast<size_t>( sel )].action );
+                }
+            }
+            else if ( ( down & KEY_DLEFT ) && sel >= 0 && static_cast<size_t>( sel ) < items.size() && items[static_cast<size_t>( sel )].action == 7 ) {
+                _terrainType = getPrevTerrain( _terrainType );
+                dirty = true;
+            }
+            else if ( ( down & KEY_DRIGHT ) && sel >= 0 && static_cast<size_t>( sel ) < items.size() && items[static_cast<size_t>( sel )].action == 7 ) {
+                _terrainType = getNextTerrain( _terrainType );
+                dirty = true;
+            }
+
+            const int dpadDir = static_cast<int>( ( held & KEY_DDOWN ) != 0 ) - static_cast<int>( ( held & KEY_DUP ) != 0 );
+            const int stickDir = ( cpad.dy > 60 ) ? -1 : ( ( cpad.dy < -60 ) ? 1 : 0 );
+            const int dir = dpadDir ? dpadDir : stickDir;
+            if ( dir != 0 ) {
+                dirRepeat += dt;
+                if ( dir != prevDir || dirRepeat >= 0.22 ) {
+                    const int32_t next = std::clamp<int32_t>( sel + dir, 0, std::max<int32_t>( 0, static_cast<int32_t>( items.size() ) - 1 ) );
+                    if ( next != sel ) {
+                        sel = next;
+                        dirty = true;
+                    }
+                    dirRepeat = ( dir == prevDir ) ? 0.12 : 0.0;
+                }
+            }
+            else {
+                dirRepeat = 0.0;
+            }
+            prevDir = dir;
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnTabAtt.area() & pt ) {
+                    if ( activeSide != 0 ) {
+                        activeSide = 0;
+                        sel = 0;
+                        scrollIdx = 0;
+                        dirty = true;
+                    }
+                }
+                else if ( btnTabDef.area() & pt ) {
+                    if ( activeSide != 1 ) {
+                        activeSide = 1;
+                        sel = 0;
+                        scrollIdx = 0;
+                        dirty = true;
+                    }
+                }
+                else if ( btnStart.isEnabled() && ( btnStart.area() & pt ) ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnReset.area() & pt ) {
+                    pressedBtn = 1;
+                }
+                else if ( btnExit.area() & pt ) {
+                    pressedBtn = 2;
+                }
+                else if ( pt.x >= listX && pt.x < listX + listW && pt.y >= listY && pt.y < listY + listH ) {
+                    const int32_t idx = scrollIdx + ( pt.y - listY ) / rowH;
+                    if ( idx >= 0 && idx < static_cast<int32_t>( items.size() ) ) {
+                        if ( idx == sel && items[static_cast<size_t>( idx )].enabled ) {
+                            dirty = runAction( items[static_cast<size_t>( idx )].action );
+                        }
+                        else {
+                            sel = idx;
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                const int action = pressedBtn;
+                pressedBtn = -1;
+                if ( action == 0 && armiesValid() ) {
+                    result = true;
+                    exitLoop = true;
+                }
+                else if ( action == 1 ) {
+                    resetBattleSetup = true;
+                    result = true;
+                    exitLoop = true;
+                }
+                else if ( action == 2 ) {
+                    result = false;
+                    exitLoop = true;
+                }
+            }
+
+            if ( exitLoop ) {
+                break;
+            }
+
+            if ( dirty ) {
+                items = buildMenu();
+                drawTop();
+                drawBottom( items );
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return result;
+    }
+#endif
+
+    const fheroes2::StandardWindow frameborder( fheroes2::Display::DEFAULT_WIDTH, fheroes2::Display::DEFAULT_HEIGHT, true, display );
+
+    const fheroes2::Point windowOffset( frameborder.activeArea().x, frameborder.activeArea().y );
+
+    const fheroes2::Text dialogTitle( _( "Battle Only" ), fheroes2::FontType::normalYellow() );
+    dialogTitle.drawInRoi( windowOffset.x + ( frameborder.activeArea().width - dialogTitle.width() ) / 2, windowOffset.y + 7, display, frameborder.activeArea() );
+
+    for ( size_t i = 0; i < armyInfo.size(); ++i ) {
+        armyInfo[i].portraitRoi = { windowOffset.x + heroPortraitInternalArea[i].x, windowOffset.y + heroPortraitInternalArea[i].y, heroPortraitInternalArea[i].width,
+                                    heroPortraitInternalArea[i].height };
     }
 
     const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();

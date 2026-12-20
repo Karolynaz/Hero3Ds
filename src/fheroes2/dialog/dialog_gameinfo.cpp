@@ -46,6 +46,19 @@
 #include "ui_dialog.h"
 #include "ui_text.h"
 #include "ui_tool.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+#include "color.h"
+#include "race.h"
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -88,6 +101,181 @@ void Dialog::GameInfo()
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+        const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+        const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+        const bool hasNotes = !mapInfo.creatorNotes.empty();
+        fheroes2::ButtonSprite btnAbout = fheroes2::make3DSButton( _( "About" ), { 16, 240 + 194, 138, 28 } );
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), hasNotes ? fheroes2::Rect{ 166, 240 + 194, 138, 28 } : fheroes2::Rect{ 96, 240 + 194, 128, 28 } );
+
+        std::string fullBody;
+        if ( !mapInfo.description.empty() ) {
+            fullBody += mapInfo.description;
+            fullBody += "\n\n";
+        }
+        fullBody += _( "Victory Conditions" );
+        fullBody += ": ";
+        fullBody += GameOver::GetActualDescription( mapInfo.ConditionWins(), mapLanguage );
+        fullBody += "\n\n";
+        fullBody += _( "Loss Conditions" );
+        fullBody += ": ";
+        fullBody += GameOver::GetActualDescription( mapInfo.ConditionLoss(), mapLanguage );
+
+        const fheroes2::Rect textRoi{ 20, 62, 348, 158 };
+        fheroes2::Text bodyText( fullBody, fheroes2::FontType::smallWhite(), mapLanguage );
+        const int32_t totalH = bodyText.height( textRoi.width );
+        const int32_t maxScroll = std::max<int32_t>( 0, totalH - textRoi.height );
+        double scroll = 0.0;
+
+        const auto drawTop = [&]() {
+            fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, mapInfo.name );
+
+            const std::string meta = std::string( _( "Map: " ) ) + Difficulty::String( mapInfo.difficulty ) + "  " + _( "Game: " )
+                                     + Difficulty::String( Game::getDifficulty() ) + "  " + _( "Rating: " ) + std::to_string( Game::GetRating() ) + "%  "
+                                     + _( "Size: " ) + Maps::SizeString( mapInfo.width );
+            fheroes2::Text metaTxt( meta, fheroes2::FontType::smallYellow() );
+            if ( metaTxt.width() > 372 ) {
+                metaTxt.fitToOneRow( 372 );
+            }
+            metaTxt.draw( ( 400 - metaTxt.width() ) / 2, 38, display );
+
+            fheroes2::Fill( display, 15, 57, 358, 168, colorCardBg );
+            fheroes2::DrawRect( display, { 15, 57, 358, 168 }, colorBronze );
+
+            const int32_t scrollPx = static_cast<int32_t>( std::lround( scroll ) );
+            bodyText.drawInRoi( textRoi.x, textRoi.y - scrollPx, textRoi.width, display, textRoi );
+            if ( maxScroll > 0 ) {
+                fheroes2::draw3DSScrollbar( display, { 378, 57, 10, 168 }, scrollPx, maxScroll, textRoi.height, totalH );
+            }
+        };
+
+        const auto drawBottom = [&]() {
+            fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Players" ) );
+            int32_t py = 240 + 38;
+            for ( const Player * player : conf.GetPlayers() ) {
+                if ( !player || py > 240 + 166 ) {
+                    continue;
+                }
+                const fheroes2::Rect rowRect{ 16, py, 288, 22 };
+                fheroes2::Fill( display, rowRect.x, rowRect.y, rowRect.width, rowRect.height, colorCardBg );
+                fheroes2::DrawRect( display, rowRect, player->isControlHuman() ? colorGold : colorBronze );
+
+                const fheroes2::Sprite & flag = Assets::getImage( ICN::TOWNWIND, 22 + Color::GetIndex( player->GetColor() ) );
+                fheroes2::Blit( flag, display, rowRect.x + 6, rowRect.y + ( rowRect.height - flag.height() ) / 2 );
+
+                fheroes2::Text nameTxt( player->GetName(), player->isControlHuman() ? fheroes2::FontType::smallYellow() : fheroes2::FontType::smallWhite() );
+                if ( nameTxt.width() > 118 ) {
+                    nameTxt.fitToOneRow( 118 );
+                }
+                nameTxt.draw( rowRect.x + 28, rowRect.y + 6, display );
+
+                const fheroes2::Text raceTxt( Race::String( player->GetRace() ), fheroes2::FontType::smallWhite() );
+                raceTxt.draw( rowRect.x + 152, rowRect.y + 6, display );
+
+                const fheroes2::Text ctrlTxt( player->isControlHuman() ? _( "Human" ) : _( "AI" ), fheroes2::FontType::smallYellow() );
+                ctrlTxt.draw( rowRect.x + rowRect.width - 8 - ctrlTxt.width(), rowRect.y + 6, display );
+
+                py += 25;
+            }
+            if ( hasNotes ) {
+                btnAbout.draw();
+            }
+            btnOk.draw();
+        };
+
+        drawTop();
+        drawBottom();
+        display.render();
+
+        fheroes2::Time frameTimer;
+        int32_t lastScrollPx = 0;
+        int pressedBtn = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+            frameTimer.reset();
+
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+            circlePosition cpad{};
+            hidCircleRead( &cpad );
+
+            if ( down & ( KEY_A | KEY_B | KEY_SELECT ) ) {
+                break;
+            }
+
+            if ( maxScroll > 0 ) {
+                double axis = 0.0;
+                if ( std::abs( cpad.dy ) > 20 ) {
+                    axis = -static_cast<double>( cpad.dy ) / 156.0;
+                }
+                else if ( held & ( KEY_DUP | KEY_L ) ) {
+                    axis = -1.0;
+                }
+                else if ( held & ( KEY_DDOWN | KEY_R ) ) {
+                    axis = 1.0;
+                }
+                if ( axis != 0.0 ) {
+                    scroll = std::clamp<double>( scroll + axis * 180.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+                }
+            }
+
+            bool dirty = false;
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( hasNotes && ( btnAbout.area() & pt ) ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnOk.area() & pt ) {
+                    pressedBtn = 1;
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                const int action = pressedBtn;
+                pressedBtn = -1;
+                if ( action == 0 && hasNotes ) {
+                    fheroes2::showStandardTextMessage( _( "About" ), mapInfo.creatorNotes, Dialog::OK );
+                    fheroes2::set3DSDialogDimBackground( false );
+                    fheroes2::set3DSDialogCancelable( true );
+                    fheroes2::set3DSDialogCustomNav( true );
+                    le.reset();
+                    dirty = true;
+                }
+                else if ( action == 1 ) {
+                    break;
+                }
+            }
+
+            const int32_t curScrollPx = static_cast<int32_t>( std::lround( scroll ) );
+            if ( dirty || curScrollPx != lastScrollPx ) {
+                lastScrollPx = curScrollPx;
+                drawTop();
+                if ( dirty ) {
+                    drawBottom();
+                }
+                display.render();
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return;
+    }
+#endif
 
     const bool isEvilInterface = conf.isEvilInterfaceEnabled();
     const fheroes2::Sprite & window = Assets::getImage( isEvilInterface ? ICN::SCENIBKG_EVIL : ICN::SCENIBKG, 0 );

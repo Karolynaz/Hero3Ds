@@ -34,6 +34,12 @@
 #include "translations.h"
 #include "ui_button.h"
 #include "ui_text.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include "ui_3ds.h"
+#endif
 
 int Dialog::BuyBoat( bool enable )
 {
@@ -41,6 +47,77 @@ int Dialog::BuyBoat( bool enable )
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    {
+        const fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+        const fheroes2::Scope3DSNativeDialog nativeScope( true );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::set3DSDialogCancelable( true );
+        fheroes2::set3DSDialogCustomNav( true );
+
+        const fheroes2::Sprite & sprite = Assets::getImage( ICN::BOATWIND, 0 );
+        Resource::BoxSprite rbs( PaymentConditions::BuyBoat(), 340 );
+
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Shipyard" ) );
+        const fheroes2::Text titleTxt( _( "Build a new ship:" ), fheroes2::FontType::normalYellow() );
+        titleTxt.draw( ( 400 - titleTxt.width() ) / 2, 38, display );
+        fheroes2::drawFittedSprite3DS( sprite, display, { 130, 58, 140, 86 } );
+        const fheroes2::Text costTxt( _( "Resource cost:" ), fheroes2::FontType::normalWhite() );
+        costTxt.draw( ( 400 - costTxt.width() ) / 2, 150, display );
+        rbs.SetPos( 30, 168 );
+        rbs.Redraw();
+
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Confirm" ) );
+        fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Build Ship" ), { 36, 240 + 78, 248, 40 } );
+        fheroes2::ButtonSprite btnCancel = fheroes2::make3DSButton( _( "Cancel" ), { 36, 240 + 136, 248, 40 } );
+        if ( !enable ) {
+            btnOk.disable();
+        }
+        btnOk.draw();
+        btnCancel.draw();
+        display.render();
+
+        int result = Dialog::CANCEL;
+        int pressedBtn = -1;
+        LocalEvent & le = LocalEvent::Get();
+        le.reset();
+
+        while ( le.HandleEvents() ) {
+            const uint32_t down = hidKeysDown();
+            const uint32_t held = hidKeysHeld();
+
+            if ( down & ( KEY_B | KEY_SELECT ) ) {
+                result = Dialog::CANCEL;
+                break;
+            }
+            if ( enable && ( down & ( KEY_A | KEY_START ) ) ) {
+                result = Dialog::OK;
+                break;
+            }
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( enable && ( btnOk.area() & pt ) ) {
+                    pressedBtn = 0;
+                }
+                else if ( btnCancel.area() & pt ) {
+                    pressedBtn = 1;
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                result = ( pressedBtn == 0 && enable ) ? Dialog::OK : Dialog::CANCEL;
+                pressedBtn = -1;
+                break;
+            }
+        }
+
+        screenRestorer.restore();
+        display.render();
+        return result;
+    }
+#endif
 
     Resource::BoxSprite rbs( PaymentConditions::BuyBoat(), fheroes2::boxAreaWidthPx );
 
