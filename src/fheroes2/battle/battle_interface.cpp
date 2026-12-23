@@ -7835,14 +7835,22 @@ void Battle::Interface::_redraw3DSBattleBottomPanel( const std::string & statusM
     if ( _currentUnit ) {
         hashVal( _currentUnit->GetCount() );
         hashVal( _currentUnit->GetHitPointsLeft() );
-        hashVal( static_cast<uint64_t>( _currentUnit->GetModes() ) );
+        hashVal( ( _currentUnit->Modes( Battle::TR_MOVED ) ? 1u : 0u ) | ( _currentUnit->Modes( Battle::CAP_MIRRORIMAGE ) ? 2u : 0u )
+                 | ( _currentUnit->isHandFighting() ? 4u : 0u ) | ( _currentUnit->isIgnoringRetaliation() ? 8u : 0u ) );
+        hashVal( _currentUnit->GetAttack() );
+        hashVal( _currentUnit->GetDefense() );
         hashVal( _currentUnit->GetShots() );
     }
     hashVal( reinterpret_cast<uintptr_t>( hoveredUnit ) );
     if ( hoveredUnit ) {
         hashVal( hoveredUnit->GetCount() );
         hashVal( hoveredUnit->GetHitPointsLeft() );
-        hashVal( static_cast<uint64_t>( hoveredUnit->GetModes() ) );
+        hashVal( ( hoveredUnit->Modes( Battle::TR_MOVED ) ? 1u : 0u ) | ( hoveredUnit->Modes( Battle::CAP_MIRRORIMAGE ) ? 2u : 0u )
+                 | ( hoveredUnit->isRetaliationAllowed() ? 4u : 0u ) );
+        hashVal( hoveredUnit->GetAttack() );
+        hashVal( hoveredUnit->GetDefense() );
+        hashVal( hoveredUnit->GetDamageMin() );
+        hashVal( hoveredUnit->GetDamageMax() );
         hashVal( hoveredUnit->GetShots() );
     }
     hashVal( static_cast<uint64_t>( Cursor::Get().Themes() ) );
