@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <vector>
 #if defined( TARGET_NINTENDO_3DS )
@@ -58,7 +59,7 @@ namespace
             fheroes2::Image image;
         };
 
-        static std::vector<CachedSource> cache;
+        static std::deque<CachedSource> cache;
         for ( const auto & entry : cache ) {
             if ( entry.data == asset.data ) {
                 return entry.image;
@@ -140,7 +141,7 @@ namespace
         return result;
     }
 
-    fheroes2::Sprite artwork( const fheroes2::threeDSUIAssets::Asset & asset, const int width, const int height, const int border )
+    const fheroes2::Sprite & artwork( const fheroes2::threeDSUIAssets::Asset & asset, const int width, const int height, const int border )
     {
         struct CachedScaled
         {
@@ -151,7 +152,7 @@ namespace
             fheroes2::Sprite sprite;
         };
 
-        static std::vector<CachedScaled> cache;
+        static std::deque<CachedScaled> cache;
         for ( const auto & entry : cache ) {
             if ( entry.data == asset.data && entry.width == width && entry.height == height && entry.border == border ) {
                 return entry.sprite;
@@ -159,11 +160,11 @@ namespace
         }
 
         auto sprite = resize9Slice( decodeAsset( asset ), width, height, border );
-        if ( cache.size() >= 32 ) {
-            cache.erase( cache.begin() );
+        if ( cache.size() >= 48 ) {
+            cache.pop_front();
         }
-        cache.push_back( { asset.data, width, height, border, sprite } );
-        return sprite;
+        cache.push_back( { asset.data, width, height, border, std::move( sprite ) } );
+        return cache.back().sprite;
     }
 }
 
@@ -172,7 +173,7 @@ namespace fheroes2
     void draw3DSPanelTo( Image & dst, const Rect & area, const std::string & title )
     {
         const auto & asset = area.width > 320 ? threeDSUIAssets::panel_top : threeDSUIAssets::panel_bottom;
-        const auto panel = artwork( asset, area.width, area.height, 24 );
+        const auto & panel = artwork( asset, area.width, area.height, 24 );
         Copy( panel, 0, 0, dst, area.x, area.y, area.width, area.height );
         if ( !title.empty() ) {
             Text text( title, FontType::normalYellow() );
@@ -192,8 +193,13 @@ namespace fheroes2
             return;
         }
 
-        Fill( dst, track.x, track.y, track.width, track.height, GetColorId( 36, 20, 10 ) );
-        DrawRect( dst, track, GetColorId( 118, 82, 42 ) );
+        static const uint8_t trackBg = GetColorId( 36, 20, 10 );
+        static const uint8_t trackBorder = GetColorId( 118, 82, 42 );
+        static const uint8_t thumbFill = GetColorId( 224, 184, 96 );
+        static const uint8_t thumbHighlight = GetColorId( 252, 236, 176 );
+
+        Fill( dst, track.x, track.y, track.width, track.height, trackBg );
+        DrawRect( dst, track, trackBorder );
 
         const int32_t innerH = track.height - 2;
         const int32_t thumbH = std::clamp<int32_t>( innerH * viewSize / contentSize, 14, innerH );
@@ -201,8 +207,8 @@ namespace fheroes2
         const int32_t clampedScroll = std::clamp<int32_t>( scrollPos, 0, maxScroll );
         const int32_t thumbY = track.y + 1 + ( travel * clampedScroll ) / maxScroll;
 
-        Fill( dst, track.x + 1, thumbY, track.width - 2, thumbH, GetColorId( 224, 184, 96 ) );
-        DrawLine( dst, { track.x + 1, thumbY }, { track.x + track.width - 2, thumbY }, GetColorId( 252, 236, 176 ) );
+        Fill( dst, track.x + 1, thumbY, track.width - 2, thumbH, thumbFill );
+        DrawLine( dst, { track.x + 1, thumbY }, { track.x + track.width - 2, thumbY }, thumbHighlight );
     }
 
     void draw3DSButtonText( const std::string & label, Image & dst, const int32_t padX, const int32_t offsetY, const uint8_t inkColor, const uint8_t embossColor,
@@ -275,10 +281,10 @@ namespace fheroes2
         outPressed = artwork( threeDSUIAssets::button_pressed, width, height, 8 );
         outDisabled = artwork( threeDSUIAssets::button_disabled, width, height, 8 );
 
-        const uint8_t inkColor = GetColorId( 42, 22, 10 );
-        const uint8_t focusInk = GetColorId( 32, 16, 6 );
-        const uint8_t embossColor = GetColorId( 248, 238, 220 );
-        const uint8_t disabledInk = GetColorId( 82, 76, 70 );
+        static const uint8_t inkColor = GetColorId( 42, 22, 10 );
+        static const uint8_t focusInk = GetColorId( 32, 16, 6 );
+        static const uint8_t embossColor = GetColorId( 248, 238, 220 );
+        static const uint8_t disabledInk = GetColorId( 82, 76, 70 );
 
         const int32_t pad = ( width < 60 ) ? 2 : ( width < 90 ? 4 : 8 );
         const int32_t focusPad = ( width < 60 ) ? 3 : ( width < 90 ? 5 : 10 );
@@ -691,7 +697,7 @@ namespace fheroes2
             if ( !touchTracking && ( down & KEY_TOUCH ) ) {
                 touchPosition tp{};
                 hidTouchRead( &tp );
-                const Point touchPt( tp.px, tp.py );
+                const Point touchPt( tp.px, tp.py + 240 );
                 if ( touchPt.x >= listX && touchPt.x < listX + listW && touchPt.y >= listY && touchPt.y < listY + listH ) {
                     touchTracking = true;
                     touchMoved = false;
@@ -717,7 +723,7 @@ namespace fheroes2
                 if ( held & KEY_TOUCH ) {
                     touchPosition tp{};
                     hidTouchRead( &tp );
-                    const int32_t touchY = tp.py;
+                    const int32_t touchY = tp.py + 240;
                     if ( std::abs( touchY - touchStartY ) >= 6 ) {
                         touchMoved = true;
                         if ( pressedIndex != -1 ) {

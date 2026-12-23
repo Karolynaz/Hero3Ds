@@ -989,6 +989,7 @@ namespace fheroes2
         const int32_t widthOut = out.width();
 
         const uint32_t behindValue = 255U - alphaValue;
+        const auto div255 = []( const uint32_t v ) -> uint8_t { return static_cast<uint8_t>( ( v + 1U + ( v >> 8 ) ) >> 8 ); };
 
         const RGB * gamePalette = getRGBGamePalette();
 
@@ -1013,7 +1014,7 @@ namespace fheroes2
                         const uint32_t red = static_cast<uint32_t>( inPAL.r ) * alphaValue + static_cast<uint32_t>( outPAL.r ) * behindValue;
                         const uint32_t green = static_cast<uint32_t>( inPAL.g ) * alphaValue + static_cast<uint32_t>( outPAL.g ) * behindValue;
                         const uint32_t blue = static_cast<uint32_t>( inPAL.b ) * alphaValue + static_cast<uint32_t>( outPAL.b ) * behindValue;
-                        *imageOutX = GetPALColorId( static_cast<uint8_t>( red / 255U ), static_cast<uint8_t>( green / 255U ), static_cast<uint8_t>( blue / 255U ) );
+                        *imageOutX = GetPALColorId( div255( red ), div255( green ), div255( blue ) );
                     }
                 }
             }
@@ -1042,7 +1043,7 @@ namespace fheroes2
                         const uint32_t red = static_cast<uint32_t>( inPAL.r ) * alphaValue + static_cast<uint32_t>( outPAL.r ) * behindValue;
                         const uint32_t green = static_cast<uint32_t>( inPAL.g ) * alphaValue + static_cast<uint32_t>( outPAL.g ) * behindValue;
                         const uint32_t blue = static_cast<uint32_t>( inPAL.b ) * alphaValue + static_cast<uint32_t>( outPAL.b ) * behindValue;
-                        *imageOutX = GetPALColorId( static_cast<uint8_t>( red / 255 ), static_cast<uint8_t>( green / 255 ), static_cast<uint8_t>( blue / 255 ) );
+                        *imageOutX = GetPALColorId( div255( red ), div255( green ), div255( blue ) );
                     }
                 }
             }
@@ -1067,7 +1068,7 @@ namespace fheroes2
                         const uint32_t red = static_cast<uint32_t>( inPAL.r ) * alphaValue + static_cast<uint32_t>( outPAL.r ) * behindValue;
                         const uint32_t green = static_cast<uint32_t>( inPAL.g ) * alphaValue + static_cast<uint32_t>( outPAL.g ) * behindValue;
                         const uint32_t blue = static_cast<uint32_t>( inPAL.b ) * alphaValue + static_cast<uint32_t>( outPAL.b ) * behindValue;
-                        *imageOutX = GetPALColorId( static_cast<uint8_t>( red / 255 ), static_cast<uint8_t>( green / 255 ), static_cast<uint8_t>( blue / 255 ) );
+                        *imageOutX = GetPALColorId( div255( red ), div255( green ), div255( blue ) );
                     }
                 }
             }
@@ -1096,7 +1097,7 @@ namespace fheroes2
                         const uint32_t red = static_cast<uint32_t>( inPAL.r ) * alphaValue + static_cast<uint32_t>( outPAL.r ) * behindValue;
                         const uint32_t green = static_cast<uint32_t>( inPAL.g ) * alphaValue + static_cast<uint32_t>( outPAL.g ) * behindValue;
                         const uint32_t blue = static_cast<uint32_t>( inPAL.b ) * alphaValue + static_cast<uint32_t>( outPAL.b ) * behindValue;
-                        *imageOutX = GetPALColorId( static_cast<uint8_t>( red / 255 ), static_cast<uint8_t>( green / 255 ), static_cast<uint8_t>( blue / 255 ) );
+                        *imageOutX = GetPALColorId( div255( red ), div255( green ), div255( blue ) );
                     }
                 }
             }

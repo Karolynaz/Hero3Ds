@@ -289,26 +289,43 @@ namespace
         return true;
     }
 
-    const std::array<float, 257> & sineLut()
+    const std::array<float, 1024> & sineLut1024()
     {
-        static const std::array<float, 257> lut = [] {
-            std::array<float, 257> table{};
+        static const std::array<float, 1024> lut = [] {
+            std::array<float, 1024> table{};
             constexpr double twoPi = 6.28318530717958647692;
-            for ( size_t i = 0; i <= 256; ++i )
-                table[i] = static_cast<float>( std::sin( ( static_cast<double>( i ) / 256.0 ) * twoPi ) );
+            for ( size_t i = 0; i < 1024; ++i )
+                table[i] = static_cast<float>( std::sin( ( static_cast<double>( i ) / 1024.0 ) * twoPi ) );
             return table;
         }();
         return lut;
     }
 
-    float lookupSin( float phase )
+    const std::array<float, 128> & midiNoteFreqLut()
     {
-        phase -= std::floor( phase );
-        const float scaled = phase * 256.0f;
-        const size_t idx = static_cast<size_t>( scaled ) & 255u;
-        const float frac = scaled - static_cast<float>( idx );
-        const auto & lut = sineLut();
-        return lut[idx] + ( lut[idx + 1] - lut[idx] ) * frac;
+        static const std::array<float, 128> lut = [] {
+            std::array<float, 128> table{};
+            for ( int i = 0; i < 128; ++i )
+                table[static_cast<size_t>( i )] = static_cast<float>( 440.0 * std::pow( 2.0, ( i - 69 ) / 12.0 ) );
+            return table;
+        }();
+        return lut;
+    }
+
+    const std::array<float, 128> & midiVelGainLut()
+    {
+        static const std::array<float, 128> lut = [] {
+            std::array<float, 128> table{};
+            for ( int i = 0; i < 128; ++i )
+                table[static_cast<size_t>( i )] = static_cast<float>( std::pow( static_cast<double>( i ) / 127.0, 1.35 ) );
+            return table;
+        }();
+        return lut;
+    }
+
+    inline float lookupSinFixed( const std::array<float, 1024> & lut, const uint32_t phase )
+    {
+        return lut[phase >> 22];
     }
 
     struct GmPatch
@@ -386,10 +403,10 @@ namespace
         float velGain{ 0.0f };
         float env{ 0.0f };
         float baseFreq{ 440.0f };
-        float phaseCar{ 0.0f };
-        float phaseMod{ 0.0f };
+        uint32_t phaseCar{ 0 };
+        uint32_t phaseMod{ 0 };
         float modRatio{ 1.0f };
-        float modIndex{ 0.5f };
+        float modIndexFixed{ 0.0f };
         float attackStep{ 0.01f };
         float decayStep{ 0.001f };
         float sustainLevel{ 0.7f };
@@ -703,12 +720,12 @@ namespace
             voice.note = ev.d1;
             voice.drum = ( ch == 9 );
             voice.age = ++_voiceCounter;
-            voice.velGain = std::pow( static_cast<float>( ev.d2 ) / 127.0f, 1.35f );
+            voice.velGain = midiVelGainLut()[ev.d2 & 127u];
             voice.lfsr = 0xACE1u + ev.d1 * 257u;
 
             if ( voice.drum ) {
                 voice.modRatio = 1.0f;
-                voice.modIndex = 0.0f;
+                voice.modIndexFixed = 0.0f;
                 voice.sustainLevel = 0.0f;
                 voice.attackStep = 1.0f;
                 voice.releaseStep = 1.0f / ( 0.04f * midiSampleRate );
@@ -738,9 +755,9 @@ namespace
             }
             else {
                 const GmPatch patch = gmFamilyPatch( _channels[ch].program );
-                voice.baseFreq = 440.0f * std::pow( 2.0f, ( static_cast<int>( ev.d1 ) - 69 ) / 12.0f );
+                voice.baseFreq = midiNoteFreqLut()[ev.d1 & 127u];
                 voice.modRatio = patch.modRatio;
-                voice.modIndex = patch.modIndex;
+                voice.modIndexFixed = patch.modIndex * ( 4294967296.0f / 6.2831853f );
                 voice.sustainLevel = patch.sustainLevel;
                 voice.attackStep = 1.0f / std::max( 1.0f, patch.attackSec * midiSampleRate );
                 voice.decayStep = ( 1.0f - patch.sustainLevel ) / std::max( 1.0f, patch.decaySec * midiSampleRate );
@@ -751,11 +768,43 @@ namespace
 
         void renderSlice( int16_t * dst, const size_t frames )
         {
-            constexpr float invSr = 1.0f / static_cast<float>( midiSampleRate );
+            constexpr float hzToPhaseStep = 4294967296.0f / static_cast<float>( midiSampleRate );
+            struct ActiveVoiceSlice
+            {
+                MidiVoice * voice;
+                float gainL;
+                float gainR;
+                uint32_t stepCar;
+                uint32_t stepMod;
+            };
+            std::array<ActiveVoiceSlice, midiMaxVoices> active{};
+            size_t activeCount = 0;
+            for ( auto & v : _voices ) {
+                if ( v.stage == MidiVoice::Stage::OFF )
+                    continue;
+                const auto & ch = _channels[v.channel];
+                const float chGain = ( static_cast<float>( ch.volume ) / 127.0f ) * ( static_cast<float>( ch.expression ) / 127.0f );
+                const float panNorm = static_cast<float>( ch.pan ) / 127.0f;
+                const float baseGain = v.velGain * chGain * 0.24f;
+                const float freq = v.drum ? v.baseFreq : ( v.baseFreq * ch.pitchRatio );
+                active[activeCount++] = { &v,
+                                          baseGain * ( 1.0f - panNorm * 0.45f ),
+                                          baseGain * ( 0.55f + panNorm * 0.45f ),
+                                          static_cast<uint32_t>( freq * hzToPhaseStep ),
+                                          static_cast<uint32_t>( freq * v.modRatio * hzToPhaseStep ) };
+            }
+            if ( activeCount == 0 ) {
+                std::memset( dst, 0, frames * 2 * sizeof( int16_t ) );
+                return;
+            }
+
+            const auto & lut = sineLut1024();
             for ( size_t f = 0; f < frames; ++f ) {
                 float mixL = 0.0f;
                 float mixR = 0.0f;
-                for ( auto & v : _voices ) {
+                for ( size_t i = 0; i < activeCount; ++i ) {
+                    auto & av = active[i];
+                    MidiVoice & v = *av.voice;
                     if ( v.stage == MidiVoice::Stage::OFF )
                         continue;
 
@@ -782,42 +831,43 @@ namespace
                         }
                     }
 
-                    const auto & ch = _channels[v.channel];
                     float sample = 0.0f;
                     if ( v.drum ) {
                         const uint32_t bit = ( ( v.lfsr >> 0 ) ^ ( v.lfsr >> 2 ) ^ ( v.lfsr >> 3 ) ^ ( v.lfsr >> 5 ) ) & 1u;
                         v.lfsr = ( v.lfsr >> 1 ) | ( bit << 15 );
                         const float noise = ( ( v.lfsr & 1u ) ? 1.0f : -1.0f ) * 0.65f;
                         if ( v.drumKind == 1 || v.drumKind == 5 ) {
-                            const float freq = v.baseFreq * ( 0.35f + 0.65f * v.env );
-                            v.phaseCar += freq * invSr;
-                            sample = lookupSin( v.phaseCar ) * 1.15f;
+                            const uint32_t step = static_cast<uint32_t>( v.baseFreq * ( 0.35f + 0.65f * v.env ) * hzToPhaseStep );
+                            v.phaseCar += step;
+                            sample = lookupSinFixed( lut, v.phaseCar ) * 1.15f;
                         }
                         else if ( v.drumKind == 2 ) {
-                            v.phaseCar += v.baseFreq * invSr;
-                            sample = lookupSin( v.phaseCar ) * 0.45f + noise * 0.65f;
+                            v.phaseCar += av.stepCar;
+                            sample = lookupSinFixed( lut, v.phaseCar ) * 0.45f + noise * 0.65f;
                         }
                         else {
                             sample = noise * 0.70f;
                         }
                     }
                     else {
-                        const float freq = v.baseFreq * ch.pitchRatio;
-                        v.phaseCar += freq * invSr;
-                        v.phaseMod += freq * v.modRatio * invSr;
-                        const float mod = lookupSin( v.phaseMod ) * ( v.modIndex * ( 0.35f + 0.65f * v.env ) / 6.2831853f );
-                        sample = lookupSin( v.phaseCar + mod );
+                        v.phaseCar += av.stepCar;
+                        v.phaseMod += av.stepMod;
+                        const float modVal = lookupSinFixed( lut, v.phaseMod );
+                        const float modScale = v.modIndexFixed * ( 0.35f + 0.65f * v.env );
+                        const uint32_t modOffset = static_cast<uint32_t>( static_cast<int32_t>( modVal * modScale ) );
+                        sample = lookupSinFixed( lut, v.phaseCar + modOffset );
                     }
 
-                    const float chGain = ( static_cast<float>( ch.volume ) / 127.0f ) * ( static_cast<float>( ch.expression ) / 127.0f );
-                    const float panNorm = static_cast<float>( ch.pan ) / 127.0f;
-                    const float amp = sample * v.env * v.velGain * chGain * 0.24f;
-                    mixL += amp * ( 1.0f - panNorm * 0.45f );
-                    mixR += amp * ( 0.55f + panNorm * 0.45f );
+                    const float envSample = sample * v.env;
+                    mixL += envSample * av.gainL;
+                    mixR += envSample * av.gainR;
                 }
 
-                // Soft-clip headroom limiter avoids harsh overflow on dense orchestral chords.
+                // Fast linear path for normal headroom; soft-clip only near peaks.
                 const auto clampSample = []( float x ) -> int16_t {
+                    if ( x >= -0.75f && x <= 0.75f ) {
+                        return static_cast<int16_t>( x * 32767.0f );
+                    }
                     x = x / ( 1.0f + std::abs( x ) * 0.25f );
                     return static_cast<int16_t>( std::clamp( static_cast<long>( x * 32767.0f ), -32767L, 32767L ) );
                 };
@@ -929,6 +979,7 @@ namespace
         uint64_t nextOrder = 1;
         uint64_t lastCompletedOrder = 0;
         ogg_int64_t completedPosition = stream.track->resumeFrame;
+        bool fadeDone = ( stream.fadeMs <= 0 );
         while ( !stream.stop.load() ) {
             if ( streamPaused.load() ) {
                 svcSleepThread( 20 * 1000 * 1000 );
@@ -968,17 +1019,19 @@ namespace
                     anyQueued = true;
                 }
             }
-            {
+            if ( !fadeDone ) {
                 std::lock_guard<std::mutex> lock( audioMutex );
                 if ( ready ) {
-                    musicFade = stream.fadeMs <= 0 ? 1.0f : std::min( 1.0f, static_cast<float>( osGetTime() - startedAt ) / stream.fadeMs );
+                    musicFade = std::min( 1.0f, static_cast<float>( osGetTime() - startedAt ) / stream.fadeMs );
                     applyMusicVolume();
+                    if ( musicFade >= 1.0f )
+                        fadeDone = true;
                 }
             }
             if ( eof && !anyQueued )
                 break;
-            // Yield cooperatively; stop is checked at most 5 ms after queued audio.
-            svcSleepThread( 5 * 1000 * 1000 );
+            // Buffers hold ~185 ms each; 10 ms polling keeps stop latency low while cutting wakeups in half.
+            svcSleepThread( 10 * 1000 * 1000 );
         }
         {
             std::lock_guard<std::mutex> lock( audioMutex );

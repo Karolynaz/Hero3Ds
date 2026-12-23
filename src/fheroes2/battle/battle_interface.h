@@ -562,6 +562,19 @@ namespace Battle
         std::array<fheroes2::Rect, 6> _battleActionRects{};
         std::array<bool, 6> _battleActionEnabled{};
 
+        struct CachedBattleBtn3DS
+        {
+            std::string label;
+            fheroes2::Sprite def;
+            fheroes2::Sprite prs;
+            fheroes2::Sprite dis;
+        };
+        std::array<CachedBattleBtn3DS, 6> _battleBtnCache{};
+        std::vector<std::string> _cachedBattleLogLines;
+        size_t _cachedBattleLogMsgCount{ 0 };
+        bool _battleBottomValid{ false };
+        uint64_t _battleBottomStateHash{ 0 };
+
         void _redraw3DSBattleBottomPanel( const std::string & statusMsg );
         void _handle3DSBattleBottomTouch( const Unit & unit, Actions & actions, bool & needRedraw );
 #endif

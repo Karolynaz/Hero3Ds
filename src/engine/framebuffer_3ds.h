@@ -24,11 +24,62 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace fheroes2::threeDS
 {
-    constexpr size_t topFramebufferBytes = 400 * 240 * 3;
-    constexpr size_t bottomFramebufferBytes = 320 * 240 * 3;
+    constexpr size_t topFramebufferPixels = 400 * 240;
+    constexpr size_t bottomFramebufferPixels = 320 * 240;
+    constexpr size_t topFramebufferBytes = topFramebufferPixels * 3;
+    constexpr size_t bottomFramebufferBytes = bottomFramebufferPixels * 3;
+    constexpr size_t topFramebuffer565Bytes = topFramebufferPixels * sizeof( uint16_t );
+    constexpr size_t bottomFramebuffer565Bytes = bottomFramebufferPixels * sizeof( uint16_t );
+
+    inline constexpr uint16_t packRgb565( const uint8_t r, const uint8_t g, const uint8_t b )
+    {
+        return static_cast<uint16_t>( ( ( static_cast<uint32_t>( r ) & 0xF8u ) << 8 ) | ( ( static_cast<uint32_t>( g ) & 0xFCu ) << 3 )
+                                      | ( static_cast<uint32_t>( b ) >> 3 ) );
+    }
+
+    inline constexpr uint16_t avgRgb565( const uint16_t a, const uint16_t b )
+    {
+        return static_cast<uint16_t>( ( a & b ) + ( ( ( a ^ b ) & 0xF7DEu ) >> 1 ) );
+    }
+
+    inline constexpr uint16_t halfRgb565( const uint16_t c )
+    {
+        return static_cast<uint16_t>( ( c & 0xF7DEu ) >> 1 );
+    }
+
+    struct Palette565
+    {
+        std::array<uint16_t, 256> normal{};
+        std::array<uint16_t, 256> dim55{};
+        std::array<uint16_t, 256> dim42{};
+        std::array<uint16_t, 256> dim32{};
+    };
+
+    inline Palette565 makePalette565( const std::array<uint32_t, 256> & paletteRgb )
+    {
+        Palette565 out;
+        for ( size_t i = 0; i < 256; ++i ) {
+            const uint32_t c = paletteRgb[i];
+            const uint8_t r = static_cast<uint8_t>( c >> 16 );
+            const uint8_t g = static_cast<uint8_t>( c >> 8 );
+            const uint8_t b = static_cast<uint8_t>( c );
+            out.normal[i] = packRgb565( r, g, b );
+            out.dim55[i] = packRgb565( static_cast<uint8_t>( static_cast<unsigned>( r ) * 55 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( g ) * 55 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( b ) * 55 / 100 ) );
+            out.dim42[i] = packRgb565( static_cast<uint8_t>( static_cast<unsigned>( r ) * 42 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( g ) * 42 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( b ) * 42 / 100 ) );
+            out.dim32[i] = packRgb565( static_cast<uint8_t>( static_cast<unsigned>( r ) * 32 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( g ) * 32 / 100 ),
+                                       static_cast<uint8_t>( static_cast<unsigned>( b ) * 32 / 100 ) );
+        }
+        return out;
+    }
 
     // Native 400x240 battle viewport, shared with frozen modal backgrounds.
     inline void copyBattleTopIndexed( const uint8_t * source, const int width, const int height, const int footerY, uint8_t * output, const int cameraX = 0,
@@ -507,6 +558,667 @@ namespace fheroes2::threeDS
                         dst[offset] = static_cast<uint8_t>( rgb );
                         dst[offset + 1] = static_cast<uint8_t>( rgb >> 8 );
                         dst[offset + 2] = static_cast<uint8_t>( rgb >> 16 );
+                    }
+                }
+            }
+        }
+    }
+
+    // Fast 16-bit RGB565 presenter using cache-friendly 8x8 tiled transpose,
+    // aligned paired uint32_t writes, precomputed dimmed LUTs, and zero-waste clearing.
+    inline void renderFramebuffers565( const uint8_t * image, const int imageWidth, const int imageHeight, const Palette565 & pal, uint16_t * top,
+                                       uint16_t * bottom, const bool adventure, const uint8_t * adventureSnapshot = nullptr, const BattleFrame * battle = nullptr,
+                                       const DialogFrame * dialog = nullptr, const CastleFrame * castle = nullptr, const VideoFrame * video = nullptr,
+                                       const AdventureOverlay * adventureOverlay = nullptr, const NativeCursor * nativeCursor = nullptr )
+    {
+        const auto clearColumns565 = []( uint16_t * dst, const int x0, const int count ) {
+            if ( count <= 0 )
+                return;
+            std::fill_n( dst + static_cast<size_t>( x0 ) * 240, static_cast<size_t>( count ) * 240, uint16_t{ 0 } );
+        };
+        const auto clearTop565 = [&]() { std::fill_n( top, topFramebufferPixels, uint16_t{ 0 } ); };
+        const auto clearBottom565 = [&]() { std::fill_n( bottom, bottomFramebufferPixels, uint16_t{ 0 } ); };
+
+        if ( !image || imageWidth <= 0 || imageHeight <= 0 ) {
+            clearTop565();
+            clearBottom565();
+            return;
+        }
+
+        const auto copyNative565 = [&]( uint16_t * output, const int dstLimitX, int sourceX, int sourceY, int width, int height, int destinationX,
+                                        int destinationY, const uint8_t * source, const int sourceStride, const int sourceHeight,
+                                        const std::array<uint16_t, 256> & lut ) {
+            if ( !source || sourceStride <= 0 || sourceHeight <= 0 )
+                return;
+            if ( sourceX < 0 ) {
+                destinationX -= sourceX;
+                width += sourceX;
+                sourceX = 0;
+            }
+            if ( sourceY < 0 ) {
+                destinationY -= sourceY;
+                height += sourceY;
+                sourceY = 0;
+            }
+            if ( destinationX < 0 ) {
+                sourceX -= destinationX;
+                width += destinationX;
+                destinationX = 0;
+            }
+            if ( destinationY < 0 ) {
+                sourceY -= destinationY;
+                height += destinationY;
+                destinationY = 0;
+            }
+            width = std::min( { width, sourceStride - sourceX, dstLimitX - destinationX } );
+            height = std::min( { height, sourceHeight - sourceY, 240 - destinationY } );
+            if ( width <= 0 || height <= 0 )
+                return;
+
+            uint16_t tile[8][8];
+            const int fullW = width & ~7;
+            const int fullH = height & ~7;
+
+            for ( int by = 0; by < fullH; by += 8 ) {
+                const int syBase = sourceY + by;
+                const int colBottomY = 239 - ( destinationY + by + 7 );
+                for ( int bx = 0; bx < fullW; bx += 8 ) {
+                    const uint8_t * srcPtr = source + static_cast<size_t>( syBase ) * sourceStride + sourceX + bx;
+                    for ( int r = 0; r < 8; ++r, srcPtr += sourceStride ) {
+                        tile[r][0] = lut[srcPtr[0]];
+                        tile[r][1] = lut[srcPtr[1]];
+                        tile[r][2] = lut[srcPtr[2]];
+                        tile[r][3] = lut[srcPtr[3]];
+                        tile[r][4] = lut[srcPtr[4]];
+                        tile[r][5] = lut[srcPtr[5]];
+                        tile[r][6] = lut[srcPtr[6]];
+                        tile[r][7] = lut[srcPtr[7]];
+                    }
+                    uint16_t * colDst = output + static_cast<size_t>( destinationX + bx ) * 240 + colBottomY;
+                    if ( ( reinterpret_cast<uintptr_t>( colDst ) & 3u ) == 0 ) {
+                        // Every column is 240 uint16_t elements (480 bytes), so all 8 columns preserve 4-byte alignment.
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            uint32_t packed[4];
+                            packed[0] = static_cast<uint32_t>( tile[7][c] ) | ( static_cast<uint32_t>( tile[6][c] ) << 16 );
+                            packed[1] = static_cast<uint32_t>( tile[5][c] ) | ( static_cast<uint32_t>( tile[4][c] ) << 16 );
+                            packed[2] = static_cast<uint32_t>( tile[3][c] ) | ( static_cast<uint32_t>( tile[2][c] ) << 16 );
+                            packed[3] = static_cast<uint32_t>( tile[1][c] ) | ( static_cast<uint32_t>( tile[0][c] ) << 16 );
+                            std::memcpy( colDst, packed, sizeof( packed ) );
+                        }
+                    }
+                    else {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            colDst[0] = tile[7][c];
+                            colDst[1] = tile[6][c];
+                            colDst[2] = tile[5][c];
+                            colDst[3] = tile[4][c];
+                            colDst[4] = tile[3][c];
+                            colDst[5] = tile[2][c];
+                            colDst[6] = tile[1][c];
+                            colDst[7] = tile[0][c];
+                        }
+                    }
+                }
+                for ( int x = fullW; x < width; ++x ) {
+                    const int sx = sourceX + x;
+                    uint16_t * dstCol = output + static_cast<size_t>( destinationX + x ) * 240 + ( 239 - ( destinationY + by ) );
+                    const uint8_t * srcCol = source + static_cast<size_t>( syBase ) * sourceStride + sx;
+                    for ( int r = 0; r < 8; ++r, srcCol += sourceStride, --dstCol )
+                        *dstCol = lut[*srcCol];
+                }
+            }
+            for ( int y = fullH; y < height; ++y ) {
+                const uint8_t * srcRow = source + static_cast<size_t>( sourceY + y ) * sourceStride + sourceX;
+                const int dstRowOffset = 239 - ( destinationY + y );
+                for ( int x = 0; x < width; ++x )
+                    output[static_cast<size_t>( destinationX + x ) * 240 + dstRowOffset] = lut[srcRow[x]];
+            }
+        };
+
+        const auto copyScale2Top565 = [&]( const uint8_t * source ) {
+            clearColumns565( top, 0, 40 );
+            clearColumns565( top, 360, 40 );
+            const bool full = ( imageWidth >= 640 && imageHeight >= 480 );
+            if ( !full ) {
+                clearColumns565( top, 40, 320 );
+            }
+            const int maxX = full ? 320 : std::min( 320, ( imageWidth + 1 ) / 2 );
+            const int maxY = full ? 240 : std::min( 240, ( imageHeight + 1 ) / 2 );
+            uint16_t tile[8][8];
+            const int fullW = maxX & ~7;
+            const int fullH = maxY & ~7;
+            const int stride2 = imageWidth * 2;
+            const auto & lut = pal.normal;
+            for ( int by = 0; by < fullH; by += 8 ) {
+                const int colBottomY = 239 - ( by + 7 );
+                for ( int bx = 0; bx < fullW; bx += 8 ) {
+                    const uint8_t * srcPtr = source + static_cast<size_t>( by * 2 ) * imageWidth + bx * 2;
+                    for ( int r = 0; r < 8; ++r, srcPtr += stride2 ) {
+                        tile[r][0] = lut[srcPtr[0]];
+                        tile[r][1] = lut[srcPtr[2]];
+                        tile[r][2] = lut[srcPtr[4]];
+                        tile[r][3] = lut[srcPtr[6]];
+                        tile[r][4] = lut[srcPtr[8]];
+                        tile[r][5] = lut[srcPtr[10]];
+                        tile[r][6] = lut[srcPtr[12]];
+                        tile[r][7] = lut[srcPtr[14]];
+                    }
+                    uint16_t * colDst = top + static_cast<size_t>( 40 + bx ) * 240 + colBottomY;
+                    if ( ( reinterpret_cast<uintptr_t>( colDst ) & 3u ) == 0 ) {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            uint32_t packed[4];
+                            packed[0] = static_cast<uint32_t>( tile[7][c] ) | ( static_cast<uint32_t>( tile[6][c] ) << 16 );
+                            packed[1] = static_cast<uint32_t>( tile[5][c] ) | ( static_cast<uint32_t>( tile[4][c] ) << 16 );
+                            packed[2] = static_cast<uint32_t>( tile[3][c] ) | ( static_cast<uint32_t>( tile[2][c] ) << 16 );
+                            packed[3] = static_cast<uint32_t>( tile[1][c] ) | ( static_cast<uint32_t>( tile[0][c] ) << 16 );
+                            std::memcpy( colDst, packed, sizeof( packed ) );
+                        }
+                    }
+                    else {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            colDst[0] = tile[7][c];
+                            colDst[1] = tile[6][c];
+                            colDst[2] = tile[5][c];
+                            colDst[3] = tile[4][c];
+                            colDst[4] = tile[3][c];
+                            colDst[5] = tile[2][c];
+                            colDst[6] = tile[1][c];
+                            colDst[7] = tile[0][c];
+                        }
+                    }
+                }
+                for ( int x = fullW; x < maxX; ++x ) {
+                    const uint8_t * srcCol = source + static_cast<size_t>( by * 2 ) * imageWidth + x * 2;
+                    uint16_t * dstCol = top + static_cast<size_t>( 40 + x ) * 240 + ( 239 - by );
+                    for ( int r = 0; r < 8; ++r, srcCol += stride2, --dstCol )
+                        *dstCol = lut[*srcCol];
+                }
+            }
+            for ( int y = fullH; y < maxY; ++y ) {
+                const uint8_t * srcRow = source + static_cast<size_t>( y * 2 ) * imageWidth;
+                const int dstRowOffset = 239 - y;
+                for ( int x = 0; x < maxX; ++x )
+                    top[static_cast<size_t>( 40 + x ) * 240 + dstRowOffset] = lut[srcRow[x * 2]];
+            }
+        };
+
+        const auto copyScaledFast565 = [&]( uint16_t * output, const int dstWidth, const int dstHeight, const int dstY, const int srcX, const int srcY,
+                                            const int srcWidth, const int srcHeight ) {
+            if ( srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 )
+                return;
+            const int maxDstW = std::min( dstWidth, 400 );
+            const int maxDstH = std::min( dstHeight, 240 - dstY );
+            if ( maxDstW <= 0 || maxDstH <= 0 )
+                return;
+            std::array<int, 400> sx{};
+            std::array<const uint8_t *, 240> rows{};
+            for ( int x = 0; x < maxDstW; ++x )
+                sx[x] = std::clamp( srcX + ( 2 * x + 1 ) * srcWidth / ( 2 * dstWidth ), 0, imageWidth - 1 );
+            for ( int y = 0; y < maxDstH; ++y ) {
+                const int sy = std::clamp( srcY + ( 2 * y + 1 ) * srcHeight / ( 2 * dstHeight ), 0, imageHeight - 1 );
+                rows[y] = image + static_cast<size_t>( sy ) * imageWidth;
+            }
+            const auto & lut = pal.normal;
+            uint16_t tile[8][8];
+            const int fullW = maxDstW & ~7;
+            const int fullH = maxDstH & ~7;
+            for ( int by = 0; by < fullH; by += 8 ) {
+                const int colBottomY = 239 - ( dstY + by + 7 );
+                for ( int bx = 0; bx < fullW; bx += 8 ) {
+                    for ( int r = 0; r < 8; ++r ) {
+                        const uint8_t * rowPtr = rows[by + r];
+                        tile[r][0] = lut[rowPtr[sx[bx + 0]]];
+                        tile[r][1] = lut[rowPtr[sx[bx + 1]]];
+                        tile[r][2] = lut[rowPtr[sx[bx + 2]]];
+                        tile[r][3] = lut[rowPtr[sx[bx + 3]]];
+                        tile[r][4] = lut[rowPtr[sx[bx + 4]]];
+                        tile[r][5] = lut[rowPtr[sx[bx + 5]]];
+                        tile[r][6] = lut[rowPtr[sx[bx + 6]]];
+                        tile[r][7] = lut[rowPtr[sx[bx + 7]]];
+                    }
+                    uint16_t * colDst = output + static_cast<size_t>( bx ) * 240 + colBottomY;
+                    if ( ( reinterpret_cast<uintptr_t>( colDst ) & 3u ) == 0 ) {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            uint32_t packed[4];
+                            packed[0] = static_cast<uint32_t>( tile[7][c] ) | ( static_cast<uint32_t>( tile[6][c] ) << 16 );
+                            packed[1] = static_cast<uint32_t>( tile[5][c] ) | ( static_cast<uint32_t>( tile[4][c] ) << 16 );
+                            packed[2] = static_cast<uint32_t>( tile[3][c] ) | ( static_cast<uint32_t>( tile[2][c] ) << 16 );
+                            packed[3] = static_cast<uint32_t>( tile[1][c] ) | ( static_cast<uint32_t>( tile[0][c] ) << 16 );
+                            std::memcpy( colDst, packed, sizeof( packed ) );
+                        }
+                    }
+                    else {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            colDst[0] = tile[7][c];
+                            colDst[1] = tile[6][c];
+                            colDst[2] = tile[5][c];
+                            colDst[3] = tile[4][c];
+                            colDst[4] = tile[3][c];
+                            colDst[5] = tile[2][c];
+                            colDst[6] = tile[1][c];
+                            colDst[7] = tile[0][c];
+                        }
+                    }
+                }
+                for ( int x = fullW; x < maxDstW; ++x ) {
+                    const int col = sx[x];
+                    uint16_t * dst = output + static_cast<size_t>( x ) * 240 + ( 239 - ( dstY + by ) );
+                    for ( int r = 0; r < 8; ++r, --dst )
+                        *dst = lut[rows[by + r][col]];
+                }
+            }
+            for ( int y = fullH; y < maxDstH; ++y ) {
+                const uint8_t * rowPtr = rows[y];
+                const int dstRowOffset = 239 - ( dstY + y );
+                for ( int x = 0; x < maxDstW; ++x )
+                    output[static_cast<size_t>( x ) * 240 + dstRowOffset] = lut[rowPtr[sx[x]]];
+            }
+        };
+
+        const auto copyScaledAvgX565 = [&]( uint16_t * output, const int dstWidth, const int dstHeight, const int dstY, const int srcX, const int srcY,
+                                            const int srcWidth, const int srcHeight ) {
+            if ( srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 )
+                return;
+            const int maxDstW = std::min( dstWidth, 320 );
+            const int maxDstH = std::min( dstHeight, 240 - dstY );
+            if ( maxDstW <= 0 || maxDstH <= 0 )
+                return;
+            std::array<int, 320> x0{};
+            std::array<int, 320> x1{};
+            std::array<const uint8_t *, 240> rows{};
+            for ( int x = 0; x < maxDstW; ++x ) {
+                const int p0 = std::clamp( ( 2 * x * srcWidth ) / ( 2 * dstWidth ), 0, srcWidth - 1 );
+                const int p1 = std::clamp( ( ( 2 * x + 1 ) * srcWidth ) / ( 2 * dstWidth ), 0, srcWidth - 1 );
+                x0[x] = std::clamp( srcX + p0, 0, imageWidth - 1 );
+                x1[x] = std::clamp( srcX + p1, 0, imageWidth - 1 );
+            }
+            for ( int y = 0; y < maxDstH; ++y ) {
+                const int sy = std::clamp( srcY + ( 2 * y + 1 ) * srcHeight / ( 2 * dstHeight ), 0, imageHeight - 1 );
+                rows[y] = image + static_cast<size_t>( sy ) * imageWidth;
+            }
+            const auto & lut = pal.normal;
+            uint16_t tile[8][8];
+            const int fullW = maxDstW & ~7;
+            const int fullH = maxDstH & ~7;
+            for ( int by = 0; by < fullH; by += 8 ) {
+                const int colBottomY = 239 - ( dstY + by + 7 );
+                for ( int bx = 0; bx < fullW; bx += 8 ) {
+                    for ( int r = 0; r < 8; ++r ) {
+                        const uint8_t * rowPtr = rows[by + r];
+                        for ( int c = 0; c < 8; ++c )
+                            tile[r][c] = avgRgb565( lut[rowPtr[x0[bx + c]]], lut[rowPtr[x1[bx + c]]] );
+                    }
+                    uint16_t * colDst = output + static_cast<size_t>( bx ) * 240 + colBottomY;
+                    if ( ( reinterpret_cast<uintptr_t>( colDst ) & 3u ) == 0 ) {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            uint32_t packed[4];
+                            packed[0] = static_cast<uint32_t>( tile[7][c] ) | ( static_cast<uint32_t>( tile[6][c] ) << 16 );
+                            packed[1] = static_cast<uint32_t>( tile[5][c] ) | ( static_cast<uint32_t>( tile[4][c] ) << 16 );
+                            packed[2] = static_cast<uint32_t>( tile[3][c] ) | ( static_cast<uint32_t>( tile[2][c] ) << 16 );
+                            packed[3] = static_cast<uint32_t>( tile[1][c] ) | ( static_cast<uint32_t>( tile[0][c] ) << 16 );
+                            std::memcpy( colDst, packed, sizeof( packed ) );
+                        }
+                    }
+                    else {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            colDst[0] = tile[7][c];
+                            colDst[1] = tile[6][c];
+                            colDst[2] = tile[5][c];
+                            colDst[3] = tile[4][c];
+                            colDst[4] = tile[3][c];
+                            colDst[5] = tile[2][c];
+                            colDst[6] = tile[1][c];
+                            colDst[7] = tile[0][c];
+                        }
+                    }
+                }
+                for ( int x = fullW; x < maxDstW; ++x ) {
+                    const int col0 = x0[x];
+                    const int col1 = x1[x];
+                    uint16_t * dst = output + static_cast<size_t>( x ) * 240 + ( 239 - ( dstY + by ) );
+                    for ( int r = 0; r < 8; ++r, --dst )
+                        *dst = avgRgb565( lut[rows[by + r][col0]], lut[rows[by + r][col1]] );
+                }
+            }
+            for ( int y = fullH; y < maxDstH; ++y ) {
+                const uint8_t * rowPtr = rows[y];
+                const int dstRowOffset = 239 - ( dstY + y );
+                for ( int x = 0; x < maxDstW; ++x )
+                    output[static_cast<size_t>( x ) * 240 + dstRowOffset] = avgRgb565( lut[rowPtr[x0[x]]], lut[rowPtr[x1[x]]] );
+            }
+        };
+
+        const auto copyScaledRect565 = [&]( uint16_t * output, const int dstX, const int dstY, const int dstWidth, const int dstHeight, const int srcX,
+                                            const int srcY, const int srcWidth, const int srcHeight ) {
+            if ( srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 )
+                return;
+            const int maxDstW = std::min( dstWidth, 400 - dstX );
+            const int maxDstH = std::min( dstHeight, 240 - dstY );
+            if ( maxDstW <= 0 || maxDstH <= 0 )
+                return;
+            std::array<int, 400> x0{};
+            std::array<int, 400> x1{};
+            std::array<const uint8_t *, 240> rows0{};
+            std::array<const uint8_t *, 240> rows1{};
+            for ( int x = 0; x < maxDstW; ++x ) {
+                x0[x] = std::clamp( srcX + ( 2 * x * srcWidth ) / ( 2 * dstWidth ), 0, imageWidth - 1 );
+                x1[x] = std::clamp( srcX + ( ( 2 * x + 1 ) * srcWidth ) / ( 2 * dstWidth ), 0, imageWidth - 1 );
+            }
+            for ( int y = 0; y < maxDstH; ++y ) {
+                const int sy0 = std::clamp( srcY + ( 2 * y * srcHeight ) / ( 2 * dstHeight ), 0, imageHeight - 1 );
+                const int sy1 = std::clamp( srcY + ( ( 2 * y + 1 ) * srcHeight ) / ( 2 * dstHeight ), 0, imageHeight - 1 );
+                rows0[y] = image + static_cast<size_t>( sy0 ) * imageWidth;
+                rows1[y] = image + static_cast<size_t>( sy1 ) * imageWidth;
+            }
+            const auto & lut = pal.normal;
+            uint16_t tile[8][8];
+            const int fullW = maxDstW & ~7;
+            const int fullH = maxDstH & ~7;
+            for ( int by = 0; by < fullH; by += 8 ) {
+                const int colBottomY = 239 - ( dstY + by + 7 );
+                for ( int bx = 0; bx < fullW; bx += 8 ) {
+                    for ( int r = 0; r < 8; ++r ) {
+                        const uint8_t * r0 = rows0[by + r];
+                        const uint8_t * r1 = rows1[by + r];
+                        for ( int c = 0; c < 8; ++c ) {
+                            const int col0 = x0[bx + c];
+                            const int col1 = x1[bx + c];
+                            const uint16_t topAvg = avgRgb565( lut[r0[col0]], lut[r0[col1]] );
+                            const uint16_t botAvg = avgRgb565( lut[r1[col0]], lut[r1[col1]] );
+                            tile[r][c] = avgRgb565( topAvg, botAvg );
+                        }
+                    }
+                    uint16_t * colDst = output + static_cast<size_t>( dstX + bx ) * 240 + colBottomY;
+                    if ( ( reinterpret_cast<uintptr_t>( colDst ) & 3u ) == 0 ) {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            uint32_t packed[4];
+                            packed[0] = static_cast<uint32_t>( tile[7][c] ) | ( static_cast<uint32_t>( tile[6][c] ) << 16 );
+                            packed[1] = static_cast<uint32_t>( tile[5][c] ) | ( static_cast<uint32_t>( tile[4][c] ) << 16 );
+                            packed[2] = static_cast<uint32_t>( tile[3][c] ) | ( static_cast<uint32_t>( tile[2][c] ) << 16 );
+                            packed[3] = static_cast<uint32_t>( tile[1][c] ) | ( static_cast<uint32_t>( tile[0][c] ) << 16 );
+                            std::memcpy( colDst, packed, sizeof( packed ) );
+                        }
+                    }
+                    else {
+                        for ( int c = 0; c < 8; ++c, colDst += 240 ) {
+                            colDst[0] = tile[7][c];
+                            colDst[1] = tile[6][c];
+                            colDst[2] = tile[5][c];
+                            colDst[3] = tile[4][c];
+                            colDst[4] = tile[3][c];
+                            colDst[5] = tile[2][c];
+                            colDst[6] = tile[1][c];
+                            colDst[7] = tile[0][c];
+                        }
+                    }
+                }
+                for ( int x = fullW; x < maxDstW; ++x ) {
+                    const int col0 = x0[x];
+                    const int col1 = x1[x];
+                    uint16_t * dst = output + static_cast<size_t>( dstX + x ) * 240 + ( 239 - ( dstY + by ) );
+                    for ( int r = 0; r < 8; ++r, --dst ) {
+                        const uint16_t topAvg = avgRgb565( lut[rows0[by + r][col0]], lut[rows0[by + r][col1]] );
+                        const uint16_t botAvg = avgRgb565( lut[rows1[by + r][col0]], lut[rows1[by + r][col1]] );
+                        *dst = avgRgb565( topAvg, botAvg );
+                    }
+                }
+            }
+            for ( int y = fullH; y < maxDstH; ++y ) {
+                const uint8_t * r0 = rows0[y];
+                const uint8_t * r1 = rows1[y];
+                const int dstRowOffset = 239 - ( dstY + y );
+                for ( int x = 0; x < maxDstW; ++x ) {
+                    const int col0 = x0[x];
+                    const int col1 = x1[x];
+                    const uint16_t topAvg = avgRgb565( lut[r0[col0]], lut[r0[col1]] );
+                    const uint16_t botAvg = avgRgb565( lut[r1[col0]], lut[r1[col1]] );
+                    output[static_cast<size_t>( dstX + x ) * 240 + dstRowOffset] = avgRgb565( topAvg, botAvg );
+                }
+            }
+        };
+
+        if ( video && video->active ) {
+            if ( video->srcW > 0 && video->srcH > 0 ) {
+                int dstW = 400;
+                int dstH = 240;
+                if ( video->srcW * 240 >= video->srcH * 400 ) {
+                    dstH = std::clamp( video->srcH * 400 / video->srcW, 1, 240 );
+                }
+                else {
+                    dstW = std::clamp( video->srcW * 240 / video->srcH, 1, 400 );
+                }
+                const int dstX = ( 400 - dstW ) / 2;
+                const int dstY = ( 240 - dstH ) / 2;
+                if ( dstX > 0 ) {
+                    clearColumns565( top, 0, dstX );
+                    clearColumns565( top, dstX + dstW, 400 - ( dstX + dstW ) );
+                }
+                if ( dstY > 0 ) {
+                    const int botBar = 240 - ( dstY + dstH );
+                    for ( int x = dstX; x < dstX + dstW; ++x ) {
+                        uint16_t * col = top + static_cast<size_t>( x ) * 240;
+                        std::fill_n( col, botBar, uint16_t{ 0 } );
+                        std::fill_n( col + 240 - dstY, dstY, uint16_t{ 0 } );
+                    }
+                }
+                copyScaledRect565( top, dstX, dstY, dstW, dstH, video->srcX, video->srcY, video->srcW, video->srcH );
+            }
+            else {
+                clearTop565();
+            }
+            if ( video->subtitleMask ) {
+                constexpr uint16_t colWhite = packRgb565( 0xFF, 0xFF, 0xFF );
+                constexpr uint16_t colGold = packRgb565( 0xFF, 0xD9, 0x66 );
+                constexpr uint16_t colDark = packRgb565( 0x14, 0x14, 0x14 );
+                for ( int y = 0; y < 240; ++y ) {
+                    const uint8_t * maskRow = video->subtitleMask + static_cast<size_t>( y ) * 320;
+                    const int dstRowOffset = 239 - y;
+                    for ( int x = 0; x < 320; ++x ) {
+                        const uint8_t mask = maskRow[x];
+                        bottom[static_cast<size_t>( x ) * 240 + dstRowOffset] = ( mask == 0 ) ? uint16_t{ 0 }
+                                                                                : ( mask == 1 ) ? colWhite
+                                                                                : ( mask == 3 ) ? colGold
+                                                                                                : colDark;
+                    }
+                }
+            }
+            else {
+                clearBottom565();
+            }
+        }
+        else if ( dialog && dialog->frozenTop ) {
+            if ( dialog->topOverlay ) {
+                if ( imageWidth < 400 || imageHeight < 240 )
+                    clearTop565();
+                if ( dialog->dimBackground ) {
+                    copyNative565( top, 400, 0, 0, 400, 10, 0, 0, image, imageWidth, imageHeight, pal.dim55 );
+                    copyNative565( top, 400, 0, 230, 400, 10, 0, 230, image, imageWidth, imageHeight, pal.dim55 );
+                    copyNative565( top, 400, 0, 10, 10, 220, 0, 10, image, imageWidth, imageHeight, pal.dim55 );
+                    copyNative565( top, 400, 390, 10, 10, 220, 390, 10, image, imageWidth, imageHeight, pal.dim55 );
+                    copyNative565( top, 400, 10, 10, 380, 220, 10, 10, image, imageWidth, imageHeight, pal.normal );
+                }
+                else {
+                    copyNative565( top, 400, 0, 0, 400, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+                }
+            }
+            else {
+                copyNative565( top, 400, 0, 0, 400, 240, 0, 0, dialog->frozenTop, 400, 240, dialog->dimBackground ? pal.dim55 : pal.normal );
+            }
+            if ( dialog->cropX < 0 || dialog->cropY < 0 || dialog->cropX + 320 > imageWidth || dialog->cropY + 240 > imageHeight )
+                clearBottom565();
+            copyNative565( bottom, 320, dialog->cropX, dialog->cropY, 320, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+        }
+        else if ( battle && ( battle->nativeView || battle->modalSnapshot ) ) {
+            if ( battle->nativeView ) {
+                int vx = 0;
+                int vy = 0;
+                int vw = 400;
+                int vh = 240;
+                computeBattleViewport( battle->cameraX, battle->cameraY, battle->footerY, battle->zoom, vx, vy, vw, vh );
+                if ( vw == 400 && vh == 240 ) {
+                    const int maxH = std::min( imageHeight, std::max( 0, battle->footerY ) );
+                    if ( vx < 0 || vy < 0 || vx + 400 > imageWidth || vy + 240 > maxH )
+                        clearTop565();
+                    copyNative565( top, 400, vx, vy, 400, 240, 0, 0, image, imageWidth, maxH, pal.normal );
+                }
+                else {
+                    copyScaledRect565( top, 0, 0, 400, 240, vx, vy, vw, std::min( vh, std::max( 1, battle->footerY - vy ) ) );
+                }
+            }
+            else {
+                copyScale2Top565( image );
+            }
+            if ( battle->bottomPanel ) {
+                copyNative565( bottom, 320, 0, 0, 320, 240, 0, 0, battle->bottomPanel, 320, 240, pal.normal );
+            }
+            else {
+                clearBottom565();
+            }
+        }
+        else if ( castle && castle->mainView ) {
+            copyScaledFast565( top, 400, 240, 0, 0, 0, std::min( imageWidth, 640 ), std::min( imageHeight, 256 ) );
+            if ( castle->topBanner && castle->topBannerW > 0 && castle->topBannerH > 0 ) {
+                copyNative565( top, 400, 0, 0, castle->topBannerW, castle->topBannerH, castle->topBannerX, castle->topBannerY, castle->topBanner,
+                               castle->topBannerW, castle->topBannerH, pal.normal );
+            }
+            if ( imageHeight > 256 ) {
+                const int armyWidth = std::min( imageWidth, 552 );
+                const int armyHeight = std::min( imageHeight - 256, 204 );
+                if ( castle->footer && castle->footerWidth == 320 && castle->footerHeight > 0 && castle->footerHeight < 240 ) {
+                    const int splitY = 240 - castle->footerHeight;
+                    copyScaledAvgX565( bottom, 320, splitY, 0, 0, 256, armyWidth, armyHeight );
+                    copyNative565( bottom, 320, 0, 0, 320, castle->footerHeight, 0, splitY, castle->footer, castle->footerWidth, castle->footerHeight,
+                                   pal.normal );
+                }
+                else {
+                    copyScaledAvgX565( bottom, 320, 240, 0, 0, 256, armyWidth, armyHeight );
+                }
+            }
+            else {
+                clearBottom565();
+            }
+        }
+        else if ( castle && castle->fullTop ) {
+            copyScaledRect565( top, 0, 0, 400, 240, 0, 0, std::min( imageWidth, 640 ), std::min( imageHeight, 480 ) );
+            clearBottom565();
+        }
+        else if ( castle && castle->nativeDual ) {
+            if ( imageWidth < 400 || imageHeight < 240 )
+                clearTop565();
+            if ( imageWidth < 320 || imageHeight < 480 )
+                clearBottom565();
+            copyNative565( top, 400, 0, 0, 400, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+            copyNative565( bottom, 320, 0, 240, 320, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+        }
+        else if ( adventure ) {
+            if ( imageWidth < 400 || imageHeight < 240 )
+                clearTop565();
+            if ( imageWidth < 320 || imageHeight < 480 )
+                clearBottom565();
+            copyNative565( bottom, 320, 0, 240, 320, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+            if ( adventureOverlay && adventureOverlay->pixels && adventureOverlay->transform && adventureOverlay->width > 0 && adventureOverlay->height > 0 ) {
+                const int ovW = std::min( { 400, adventureOverlay->width, imageWidth } );
+                const int ovH = std::min( { 240, adventureOverlay->height, imageHeight } );
+                for ( int y = 0; y < ovH; ++y ) {
+                    const uint8_t * imgRow = image + static_cast<size_t>( y ) * imageWidth;
+                    const uint8_t * ovPix = adventureOverlay->pixels + static_cast<size_t>( y ) * adventureOverlay->width;
+                    const uint8_t * ovTr = adventureOverlay->transform + static_cast<size_t>( y ) * adventureOverlay->width;
+                    const int dstRowOffset = 239 - y;
+                    for ( int x = 0; x < ovW; ++x ) {
+                        top[static_cast<size_t>( x ) * 240 + dstRowOffset] = ( ovTr[x] == 0 ) ? pal.normal[ovPix[x]] : pal.dim42[imgRow[x]];
+                    }
+                }
+                if ( ovH < 240 && ovH < imageHeight ) {
+                    const uint8_t * imgRow = image + static_cast<size_t>( ovH ) * imageWidth;
+                    const int dstRowOffset = 239 - ovH;
+                    for ( int x = 0; x < ovW; ++x ) {
+                        top[static_cast<size_t>( x ) * 240 + dstRowOffset] = pal.dim32[imgRow[x]];
+                    }
+                    if ( ovH + 1 < 240 ) {
+                        copyNative565( top, 400, 0, ovH + 1, ovW, 240 - ( ovH + 1 ), 0, ovH + 1, image, imageWidth, imageHeight, pal.normal );
+                    }
+                }
+                if ( ovW < 400 ) {
+                    copyNative565( top, 400, ovW, 0, 400 - ovW, 240, ovW, 0, image, imageWidth, imageHeight, pal.normal );
+                }
+            }
+            else {
+                copyNative565( top, 400, 0, 0, 400, 240, 0, 0, image, imageWidth, imageHeight, pal.normal );
+            }
+        }
+        else {
+            copyScale2Top565( image );
+            if ( adventureSnapshot ) {
+                if ( imageWidth < 320 || imageHeight < 480 )
+                    clearBottom565();
+                copyNative565( bottom, 320, 0, 240, 320, 240, 0, 0, adventureSnapshot, imageWidth, imageHeight, pal.normal );
+            }
+            else {
+                clearBottom565();
+            }
+        }
+
+        if ( nativeCursor && nativeCursor->visible && !( video && video->active ) ) {
+            uint16_t * dst = nativeCursor->onBottom ? bottom : top;
+            const int dstW = nativeCursor->onBottom ? 320 : 400;
+            if ( nativeCursor->spritePixels && nativeCursor->spriteTransform && nativeCursor->spriteW > 0 && nativeCursor->spriteH > 0 ) {
+                const int ox = nativeCursor->x - nativeCursor->hotX;
+                const int oy = nativeCursor->y - nativeCursor->hotY;
+                for ( int cy = 0; cy < nativeCursor->spriteH; ++cy ) {
+                    const int dy = oy + cy;
+                    if ( dy < 0 || dy >= 240 )
+                        continue;
+                    const int dstRowOffset = 239 - dy;
+                    const size_t rowBase = static_cast<size_t>( cy ) * nativeCursor->spriteW;
+                    for ( int cx = 0; cx < nativeCursor->spriteW; ++cx ) {
+                        const int dx = ox + cx;
+                        if ( dx < 0 || dx >= dstW )
+                            continue;
+                        const size_t idx = rowBase + cx;
+                        const uint8_t tr = nativeCursor->spriteTransform[idx];
+                        if ( tr == 1 )
+                            continue;
+                        const size_t offset = static_cast<size_t>( dx ) * 240 + dstRowOffset;
+                        dst[offset] = ( tr == 0 ) ? pal.normal[nativeCursor->spritePixels[idx]] : halfRgb565( dst[offset] );
+                    }
+                }
+            }
+            else {
+                static constexpr const char * arrowRows[15] = {
+                    "1..............",
+                    "11.............",
+                    "121............",
+                    "1231...........",
+                    "12231..........",
+                    "122231.........",
+                    "1222231........",
+                    "12222231.......",
+                    "122222231......",
+                    "12223441.......",
+                    "121231.........",
+                    "11.1231........",
+                    "1..1231........",
+                    "....141........",
+                    "....111........",
+                };
+                constexpr uint16_t colBlack = packRgb565( 0x00, 0x00, 0x00 );
+                constexpr uint16_t colCream = packRgb565( 0xFF, 0xFD, 0xF2 );
+                constexpr uint16_t colGold = packRgb565( 0xFF, 0xD0, 0x40 );
+                constexpr uint16_t colBronze = packRgb565( 0xA0, 0x68, 0x14 );
+                for ( int cy = 0; cy < 15; ++cy ) {
+                    const int dy = nativeCursor->y + cy;
+                    if ( dy < 0 || dy >= 240 )
+                        continue;
+                    const int dstRowOffset = 239 - dy;
+                    for ( int cx = 0; cx < 15; ++cx ) {
+                        const char code = arrowRows[cy][cx];
+                        if ( code == '.' )
+                            continue;
+                        const int dx = nativeCursor->x + cx;
+                        if ( dx < 0 || dx >= dstW )
+                            continue;
+                        const uint16_t rgb = ( code == '1' ) ? colBlack : ( ( code == '2' ) ? colCream : ( ( code == '3' ) ? colGold : colBronze ) );
+                        dst[static_cast<size_t>( dx ) * 240 + dstRowOffset] = rgb;
                     }
                 }
             }

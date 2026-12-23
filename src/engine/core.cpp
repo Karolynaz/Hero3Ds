@@ -106,10 +106,8 @@ namespace
 
     bool initCoreInternally( const std::set<System::SystemInitializationComponent> & components )
     {
-        gfxInitDefault();
+        gfxInit( GSP_RGB565_OES, GSP_RGB565_OES, false );
         gfxSet3D( false );
-        gfxSetScreenFormat( GFX_TOP, GSP_BGR8_OES );
-        gfxSetScreenFormat( GFX_BOTTOM, GSP_BGR8_OES );
         osSetSpeedupEnable( true );
         aptHook( &threeDSAptCookie, onThreeDSAptEvent, nullptr );
         initializedComponents = components;

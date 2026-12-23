@@ -232,7 +232,8 @@ namespace EventProcessing
                 const double battleAimScale = ( held & KEY_B ) ? 0.32 : ( 1.0 - 0.35 * slider );
                 _battlePointerPos.x = fheroes2::input3DS::cursorAxis( _battlePointerPos.x, circle.dx, elapsed * battleAimScale, 400 );
                 _battlePointerPos.y = fheroes2::input3DS::cursorAxis( _battlePointerPos.y, -circle.dy, elapsed * battleAimScale, 240 );
-                if ( std::abs( _battlePointerPos.x - prevPointer.x ) > 0.25 || std::abs( _battlePointerPos.y - prevPointer.y ) > 0.25 ) {
+                if ( static_cast<int>( _battlePointerPos.x ) != static_cast<int>( prevPointer.x )
+                     || static_cast<int>( _battlePointerPos.y ) != static_cast<int>( prevPointer.y ) ) {
                     updateDisplay = true;
                 }
                 const int horizontal = static_cast<int>( ( held & KEY_DRIGHT ) != 0 ) - static_cast<int>( ( held & KEY_DLEFT ) != 0 );
@@ -277,6 +278,8 @@ namespace EventProcessing
                     updateDisplay = true;
                 }
                 else if ( !_touchGate.active() && !( held & KEY_TOUCH ) && ( std::abs( circle.dx ) > 20 || std::abs( circle.dy ) > 20 ) ) {
+                    const fheroes2::Point prevVp( static_cast<int32_t>( _castlePointerPos.x ), static_cast<int32_t>( _castlePointerPos.y ) );
+                    const bool prevOnBottom = _castleCursorOnBottom;
                     const int maxExtentX = ( castleView && _castleCursorOnBottom ) ? 320 : 400;
                     _castlePointerPos.x = fheroes2::input3DS::cursorAxis( _castlePointerPos.x, circle.dx, elapsed, maxExtentX );
                     const int rawAxisY = -circle.dy;
@@ -312,7 +315,9 @@ namespace EventProcessing
                     }
                     events._emulatedPointerPos = { static_cast<double>( point.x ), static_cast<double>( point.y ) };
                     fheroes2::set3DSNativeCursor( true, castleView && _castleCursorOnBottom, vp.x, vp.y );
-                    updateDisplay = true;
+                    if ( vp != prevVp || _castleCursorOnBottom != prevOnBottom ) {
+                        updateDisplay = true;
+                    }
                 }
             }
             else if ( castleBuildView ) {

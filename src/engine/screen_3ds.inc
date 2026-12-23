@@ -72,23 +72,37 @@ protected:
         linkRenderSurface( nullptr );
         for ( size_t i = 0; i < _palette.size(); ++i )
             _palette[i] = static_cast<uint8_t>( i );
+        _paletteDirty = true;
+        _lastRgbPalette = nullptr;
+        _hasSwapped = false;
         return true;
     }
     void updatePalette( const std::vector<uint8_t> & ids ) override
     {
-        if ( ids.size() == _palette.size() )
+        if ( ids.size() == _palette.size() && !std::equal( ids.begin(), ids.end(), _palette.begin() ) ) {
             std::copy( ids.begin(), ids.end(), _palette.begin() );
+            _paletteDirty = true;
+        }
     }
     void render( const fheroes2::Display & display, const fheroes2::Rect & ) override
     {
         if ( display.empty() )
             return;
-        uint8_t * top = gfxGetFramebuffer( GFX_TOP, GFX_LEFT, nullptr, nullptr );
-        uint8_t * bottom = gfxGetFramebuffer( GFX_BOTTOM, GFX_LEFT, nullptr, nullptr );
-        std::array<uint32_t, 256> colors{};
-        for ( size_t i = 0; i < colors.size(); ++i ) {
-            const auto & color = currentRGBPalette[_palette[i]];
-            colors[i] = ( uint32_t( color.r ) << 16 ) | ( uint32_t( color.g ) << 8 ) | color.b;
+        constexpr uint64_t kVBlankSafeTicks = SYSCLOCK_ARM11 / 55;
+        if ( _vsync && _hasSwapped && ( svcGetSystemTick() - _lastSwapTick ) < kVBlankSafeTicks ) {
+            gspWaitForVBlank();
+        }
+        auto * top = reinterpret_cast<uint16_t *>( gfxGetFramebuffer( GFX_TOP, GFX_LEFT, nullptr, nullptr ) );
+        auto * bottom = reinterpret_cast<uint16_t *>( gfxGetFramebuffer( GFX_BOTTOM, GFX_LEFT, nullptr, nullptr ) );
+        if ( _paletteDirty || _lastRgbPalette != currentRGBPalette ) {
+            std::array<uint32_t, 256> colors{};
+            for ( size_t i = 0; i < colors.size(); ++i ) {
+                const auto & color = currentRGBPalette[_palette[i]];
+                colors[i] = ( uint32_t( color.r ) << 16 ) | ( uint32_t( color.g ) << 8 ) | color.b;
+            }
+            _palette565 = fheroes2::threeDS::makePalette565( colors );
+            _lastRgbPalette = currentRGBPalette;
+            _paletteDirty = false;
         }
         const auto camera = fheroes2::get3DSBattleCamera();
         const auto footer = fheroes2::get3DSBattleFooter();
@@ -150,15 +164,20 @@ protected:
                 }
             }
         }
-        fheroes2::threeDS::renderFramebuffers( display.image(), display.width(), display.height(), colors, top, bottom, fheroes2::is3DSAdventureLayout(),
-                                               fheroes2::get3DSAdventureSnapshot(), &battle, &dialog, &castle, &video, &advOverlay, &nativeCursor );
+        fheroes2::threeDS::renderFramebuffers565( display.image(), display.width(), display.height(), _palette565, top, bottom, fheroes2::is3DSAdventureLayout(),
+                                                  fheroes2::get3DSAdventureSnapshot(), &battle, &dialog, &castle, &video, &advOverlay, &nativeCursor );
         gfxFlushBuffers();
         gfxSwapBuffers();
-        if ( _vsync )
-            gspWaitForVBlank();
+        _lastSwapTick = svcGetSystemTick();
+        _hasSwapped = true;
     }
 
 private:
     std::array<uint8_t, 256> _palette{};
+    fheroes2::threeDS::Palette565 _palette565{};
+    const fheroes2::RGB * _lastRgbPalette{ nullptr };
+    bool _paletteDirty{ true };
+    uint64_t _lastSwapTick{ 0 };
+    bool _hasSwapped{ false };
     bool _vsync{ true };
 };
