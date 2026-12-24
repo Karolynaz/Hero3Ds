@@ -69,18 +69,60 @@ namespace
 
     static_assert( std::is_trivially_copyable<fheroes2::ObjectRenderingInfo>::value, "This class is not trivially copyable anymore. Add std::move where required." );
 
+    struct FlatTileImageList
+    {
+        struct Entry
+        {
+            fheroes2::Point pos;
+            int32_t seq;
+            fheroes2::ObjectRenderingInfo info;
+        };
+
+        std::vector<Entry> entries;
+        int32_t frontSeq{ 0 };
+        int32_t backSeq{ 0 };
+
+        void clear()
+        {
+            entries.clear();
+            frontSeq = 0;
+            backSeq = 0;
+        }
+
+        void emplace_front( const fheroes2::Point & p, const fheroes2::ObjectRenderingInfo & info )
+        {
+            entries.push_back( { p, --frontSeq, info } );
+        }
+
+        void emplace_back( const fheroes2::Point & p, const fheroes2::ObjectRenderingInfo & info )
+        {
+            entries.push_back( { p, ++backSeq, info } );
+        }
+    };
+
     struct TileUnfitRenderObjectInfo
     {
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> bottomImages;
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> bottomBackgroundImages;
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> topImages;
+        FlatTileImageList bottomImages;
+        FlatTileImageList bottomBackgroundImages;
+        FlatTileImageList topImages;
 
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> lowPriorityBottomImages;
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> highPriorityBottomImages;
+        FlatTileImageList lowPriorityBottomImages;
+        FlatTileImageList highPriorityBottomImages;
 
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> heroBackgroundImages;
+        FlatTileImageList heroBackgroundImages;
 
-        std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> shadowImages;
+        FlatTileImageList shadowImages;
+
+        void clear()
+        {
+            bottomImages.clear();
+            bottomBackgroundImages.clear();
+            topImages.clear();
+            lowPriorityBottomImages.clear();
+            highPriorityBottomImages.clear();
+            heroBackgroundImages.clear();
+            shadowImages.clear();
+        }
     };
 
     void populateStaticTileUnfitObjectInfo( TileUnfitRenderObjectInfo & tileUnfit, std::vector<fheroes2::ObjectRenderingInfo> & imageInfo,
@@ -93,18 +135,18 @@ namespace
 
             if ( imagePos.y > 0 ) {
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.bottomBackgroundImages[imagePos + offset].emplace_front( objectInfo );
+                    tileUnfit.bottomBackgroundImages.emplace_front( imagePos + offset, objectInfo );
                 }
                 else {
-                    tileUnfit.bottomBackgroundImages[imagePos + offset].emplace_back( objectInfo );
+                    tileUnfit.bottomBackgroundImages.emplace_back( imagePos + offset, objectInfo );
                 }
             }
             else if ( imagePos.y == 0 ) {
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.bottomImages[imagePos + offset].emplace_front( objectInfo );
+                    tileUnfit.bottomImages.emplace_front( imagePos + offset, objectInfo );
                 }
                 else {
-                    tileUnfit.bottomImages[imagePos + offset].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + offset, objectInfo );
                 }
             }
             else {
@@ -114,10 +156,10 @@ namespace
                 }
 
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.topImages[imagePos + offset].emplace_front( objectInfo );
+                    tileUnfit.topImages.emplace_front( imagePos + offset, objectInfo );
                 }
                 else {
-                    tileUnfit.topImages[imagePos + offset].emplace_back( objectInfo );
+                    tileUnfit.topImages.emplace_back( imagePos + offset, objectInfo );
                 }
             }
         }
@@ -133,7 +175,7 @@ namespace
 
             objectInfo.alphaValue = alphaValue;
 
-            tileUnfit.shadowImages[imagePos].emplace_back( objectInfo );
+            tileUnfit.shadowImages.emplace_back( imagePos, objectInfo );
         }
     }
 
@@ -145,13 +187,13 @@ namespace
             objectInfo.alphaValue = alphaValue;
 
             if ( imagePos.y > 0 ) {
-                tileUnfit.bottomBackgroundImages[imagePos + offset].emplace_front( objectInfo );
+                tileUnfit.bottomBackgroundImages.emplace_front( imagePos + offset, objectInfo );
             }
             else if ( imagePos.y == 0 ) {
-                tileUnfit.bottomImages[imagePos + offset].emplace_front( objectInfo );
+                tileUnfit.bottomImages.emplace_front( imagePos + offset, objectInfo );
             }
             else {
-                tileUnfit.topImages[imagePos + offset].emplace_front( objectInfo );
+                tileUnfit.topImages.emplace_front( imagePos + offset, objectInfo );
             }
         }
     }
@@ -190,25 +232,25 @@ namespace
             if ( movingHero && imagePos.y == 0 ) {
                 if ( nextHeroPos.y > heroPos.y && nextHeroPos.x > heroPos.x && imagePos.x > 0 ) {
                     // The hero moves south-east. We need to render it over everything.
-                    tileUnfit.highPriorityBottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.highPriorityBottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
 
                 if ( nextHeroPos.y > heroPos.y && nextHeroPos.x < heroPos.x && imagePos.x < 0 ) {
                     // The hero moves south-west. We need to render it over everything.
-                    tileUnfit.highPriorityBottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.highPriorityBottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
 
                 if ( nextHeroPos.y < heroPos.y && nextHeroPos.x < heroPos.x && imagePos.x < 0 ) {
                     // The hero moves north-west. We need to render it under all other objects.
-                    tileUnfit.lowPriorityBottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.lowPriorityBottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
 
                 if ( nextHeroPos.y < heroPos.y && nextHeroPos.x > heroPos.x && imagePos.x > 0 ) {
                     // The hero moves north-east. We need to render it under all other objects.
-                    tileUnfit.lowPriorityBottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.lowPriorityBottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
             }
@@ -216,13 +258,13 @@ namespace
             if ( movingHero && imagePos.y == 1 ) {
                 if ( nextHeroPos.y > heroPos.y && nextHeroPos.x > heroPos.x && imagePos.x > 0 ) {
                     // The hero moves south-east. We need to render it over everything.
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
 
                 if ( nextHeroPos.y > heroPos.y && nextHeroPos.x < heroPos.x && imagePos.x < 0 ) {
                     // The hero moves south-west. We need to render it over everything.
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
             }
@@ -230,13 +272,13 @@ namespace
             if ( movingHero && imagePos.y == -1 ) {
                 if ( nextHeroPos.y < heroPos.y && nextHeroPos.x < heroPos.x && imagePos.x < 0 ) {
                     // The hero moves north-west. We need to render it under all other objects.
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
 
                 if ( nextHeroPos.y < heroPos.y && nextHeroPos.x > heroPos.x && imagePos.x > 0 ) {
                     // The hero moves north-east. We need to render it under all other objects.
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + heroPos, objectInfo );
                     continue;
                 }
             }
@@ -249,18 +291,18 @@ namespace
 
                 // The very bottom part of hero (or hero on boat) image should not be rendered before it's shadow so we place it in the extra deque.
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.heroBackgroundImages[imagePos + heroPos].emplace_front( objectInfo );
+                    tileUnfit.heroBackgroundImages.emplace_front( imagePos + heroPos, objectInfo );
                 }
                 else {
-                    tileUnfit.heroBackgroundImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.heroBackgroundImages.emplace_back( imagePos + heroPos, objectInfo );
                 }
             }
             else if ( imagePos.y == 0 || ( isHeroInCastle && imagePos.y > 0 ) ) {
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_front( objectInfo );
+                    tileUnfit.bottomImages.emplace_front( imagePos + heroPos, objectInfo );
                 }
                 else {
-                    tileUnfit.bottomImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.bottomImages.emplace_back( imagePos + heroPos, objectInfo );
                 }
             }
             else {
@@ -270,10 +312,10 @@ namespace
                 }
 
                 if ( imagePos.x < 0 ) {
-                    tileUnfit.topImages[imagePos + heroPos].emplace_front( objectInfo );
+                    tileUnfit.topImages.emplace_front( imagePos + heroPos, objectInfo );
                 }
                 else {
-                    tileUnfit.topImages[imagePos + heroPos].emplace_back( objectInfo );
+                    tileUnfit.topImages.emplace_back( imagePos + heroPos, objectInfo );
                 }
             }
         }
@@ -288,18 +330,27 @@ namespace
 
             objectInfo.alphaValue = heroAlphaValue;
 
-            tileUnfit.shadowImages[imagePos].emplace_back( objectInfo );
+            tileUnfit.shadowImages.emplace_back( imagePos, objectInfo );
         }
     }
 
-    void renderImagesOnTiles( fheroes2::Image & output, const std::map<fheroes2::Point, std::deque<fheroes2::ObjectRenderingInfo>> & images,
-                              const Interface::GameArea & area )
+    void renderImagesOnTiles( fheroes2::Image & output, FlatTileImageList & images, const Interface::GameArea & area )
     {
-        for ( const auto & [offset, imgInfo] : images ) {
-            for ( const auto & info : imgInfo ) {
-                area.BlitOnTile( output, Assets::getImage( info.icnId, info.icnIndex ), info.area, info.imageOffset.x, info.imageOffset.y, offset, info.isFlipped,
-                                 info.alphaValue );
-            }
+        if ( images.entries.empty() ) {
+            return;
+        }
+        if ( images.entries.size() > 1 ) {
+            std::sort( images.entries.begin(), images.entries.end(), []( const auto & a, const auto & b ) {
+                if ( a.pos != b.pos ) {
+                    return a.pos < b.pos;
+                }
+                return a.seq < b.seq;
+            } );
+        }
+        for ( const auto & entry : images.entries ) {
+            const auto & info = entry.info;
+            area.BlitOnTile( output, Assets::getImage( info.icnId, info.icnIndex ), info.area, info.imageOffset.x, info.imageOffset.y, entry.pos, info.isFlipped,
+                             info.alphaValue );
         }
     }
 
@@ -477,7 +528,8 @@ void Interface::GameArea::Redraw( fheroes2::Image & dst, int flag, bool isPuzzle
 
     const bool drawHeroes = ( flag & LEVEL_HEROES ) == LEVEL_HEROES;
 
-    TileUnfitRenderObjectInfo tileUnfit;
+    static TileUnfitRenderObjectInfo tileUnfit;
+    tileUnfit.clear();
 
     // TODO: Dragon City with Object ICN Type OBJ_ICN_TYPE_OBJNMUL2 and object index 46 is a bottom layer sprite.
     // TODO: When a hero standing besides this turns a part of the hero is visible. This can be fixed only by some hack.
@@ -491,7 +543,8 @@ void Interface::GameArea::Redraw( fheroes2::Image & dst, int flag, bool isPuzzle
 
     const bool isEditor = _interface.isEditor();
 
-    std::vector<fheroes2::Point> ghostAnimationPos;
+    static std::vector<fheroes2::Point> ghostAnimationPos;
+    ghostAnimationPos.clear();
 
     for ( int32_t posY = roiToRenderMinY; posY < roiToRenderMaxY; ++posY ) {
         const int32_t offset = posY * worldWidth;
@@ -667,7 +720,8 @@ void Interface::GameArea::Redraw( fheroes2::Image & dst, int flag, bool isPuzzle
     // High priority images are drawn after any other object on this tile.
     renderImagesOnTiles( dst, tileUnfit.highPriorityBottomImages, *this );
 
-    std::vector<std::pair<const Maps::ObjectPart *, int32_t>> topLayerTallObjects;
+    static std::vector<std::pair<const Maps::ObjectPart *, int32_t>> topLayerTallObjects;
+    topLayerTallObjects.clear();
 
     // Expand  ROI to properly render very tall objects (1 tile - left and right; 2 tiles - bottom): Abandoned mine Ghosts, Flag on the Alchemist lab, and others.
     const int32_t roiExtraObjectsMaxX = std::min( maxX + 1, worldWidth );

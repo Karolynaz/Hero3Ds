@@ -21,6 +21,7 @@
 #include "image.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -29,10 +30,6 @@
 #include "exception.h"
 #include "image_color_conversion.h"
 #include "image_palette.h"
-
-#if defined( GENERATE_COLOR_TABLE )
-#include <array>
-#endif
 
 namespace
 {
@@ -1153,19 +1150,20 @@ namespace fheroes2
 
     void ApplyAlpha( const Image & in, int32_t inX, int32_t inY, Image & out, int32_t outX, int32_t outY, int32_t width, int32_t height, const uint8_t alpha )
     {
-        std::vector<uint8_t> palette( paletteSize, 0 );
+        std::array<uint8_t, paletteSize> palette{};
+        const auto div255 = []( const uint32_t v ) -> uint8_t { return static_cast<uint8_t>( ( v + 1U + ( v >> 8 ) ) >> 8 ); };
 
         const RGB * gamePalette = getRGBGamePalette();
 
         // The first 10 colors are undefined in the original palette. Colors 254 and 255 are also unused in game palette.
         for ( size_t i = 10; i < 254; ++i ) {
-            const uint32_t red = gamePalette[i].r * alpha / 255U;
-            const uint32_t green = gamePalette[i].g * alpha / 255U;
-            const uint32_t blue = gamePalette[i].b * alpha / 255U;
-            palette[i] = GetPALColorId( static_cast<uint8_t>( red ), static_cast<uint8_t>( green ), static_cast<uint8_t>( blue ) );
+            const uint8_t red = div255( static_cast<uint32_t>( gamePalette[i].r ) * alpha );
+            const uint8_t green = div255( static_cast<uint32_t>( gamePalette[i].g ) * alpha );
+            const uint8_t blue = div255( static_cast<uint32_t>( gamePalette[i].b ) * alpha );
+            palette[i] = GetPALColorId( red, green, blue );
         }
 
-        ApplyPalette( in, inX, inY, out, outX, outY, width, height, palette );
+        ApplyRawPalette( in, inX, inY, out, outX, outY, width, height, palette.data() );
     }
 
     void ApplyTransform( Image & image, int32_t x, int32_t y, int32_t width, int32_t height, const uint8_t transformId )
@@ -1259,6 +1257,31 @@ namespace fheroes2
                     uint8_t * imageOutX = imageOutY;
                     const uint8_t * imageOutXEnd = imageOutX + width;
 
+                    for ( ; imageOutX + 4 <= imageOutXEnd; imageInX -= 4, transformInX -= 4, imageOutX += 4 ) {
+                        uint32_t tr4;
+                        memcpy( &tr4, transformInX - 3, sizeof( tr4 ) );
+                        if ( tr4 == 0x01010101u ) {
+                            continue;
+                        }
+                        if ( tr4 == 0u ) {
+                            uint32_t px4;
+                            memcpy( &px4, imageInX - 3, sizeof( px4 ) );
+                            px4 = ( ( px4 & 0x000000FFu ) << 24 ) | ( ( px4 & 0x0000FF00u ) << 8 ) | ( ( px4 & 0x00FF0000u ) >> 8 )
+                                  | ( ( px4 & 0xFF000000u ) >> 24 );
+                            memcpy( imageOutX, &px4, sizeof( px4 ) );
+                            continue;
+                        }
+                        for ( int k = 0; k < 4; ++k ) {
+                            const uint8_t tr = *( transformInX - k );
+                            if ( tr == 0 ) {
+                                imageOutX[k] = *( imageInX - k );
+                            }
+                            else if ( tr != 1 ) {
+                                imageOutX[k] = *( transformTable + static_cast<size_t>( tr ) * paletteSize + imageOutX[k] );
+                            }
+                        }
+                    }
+
                     for ( ; imageOutX != imageOutXEnd; --imageInX, --transformInX, ++imageOutX ) {
                         if ( *transformInX > 0 ) { // apply a transformation
                             if ( *transformInX != 1 ) { // skip pixel
@@ -1313,6 +1336,29 @@ namespace fheroes2
                     const uint8_t * transformInX = transformInY;
                     uint8_t * imageOutX = imageOutY;
                     const uint8_t * imageInXEnd = imageInX + width;
+
+                    for ( ; imageInX + 4 <= imageInXEnd; imageInX += 4, transformInX += 4, imageOutX += 4 ) {
+                        uint32_t tr4;
+                        memcpy( &tr4, transformInX, sizeof( tr4 ) );
+                        if ( tr4 == 0x01010101u ) {
+                            continue;
+                        }
+                        if ( tr4 == 0u ) {
+                            uint32_t px4;
+                            memcpy( &px4, imageInX, sizeof( px4 ) );
+                            memcpy( imageOutX, &px4, sizeof( px4 ) );
+                            continue;
+                        }
+                        for ( int k = 0; k < 4; ++k ) {
+                            const uint8_t tr = transformInX[k];
+                            if ( tr == 0 ) {
+                                imageOutX[k] = imageInX[k];
+                            }
+                            else if ( tr != 1 ) {
+                                imageOutX[k] = *( transformTable + static_cast<size_t>( tr ) * paletteSize + imageOutX[k] );
+                            }
+                        }
+                    }
 
                     for ( ; imageInX != imageInXEnd; ++imageInX, ++transformInX, ++imageOutX ) {
                         if ( *transformInX > 0 ) { // apply a transformation

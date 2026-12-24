@@ -302,17 +302,6 @@ fheroes2::GameMode Game::MainMenu( const bool isFirstGameRun )
     LocalEvent & le = LocalEvent::Get();
 
 #if defined( TARGET_NINTENDO_3DS )
-    // Keep the entire original title artwork with its existing aspect ratio.
-    // Native menu scopes subsequently display these top-screen pixels 1:1.
-    {
-        auto & menuDisplay = fheroes2::Display::instance();
-        fheroes2::Image titleArt( 320, 240 );
-        titleArt._disableTransformLayer();
-        fheroes2::Resize( menuDisplay, titleArt );
-        fheroes2::Fill( menuDisplay, 0, 0, 400, 240, 0 );
-        fheroes2::Copy( titleArt, 0, 0, menuDisplay, 40, 0, 320, 240 );
-    }
-
     while ( true ) {
         const int choice = fheroes2::show3DSMenu( _( "Heroes of Might and Magic II" ),
                                                   { _( "New Game" ), _( "Load Game" ), _( "High Scores" ), _( "Credits" ), _( "Settings" ) }, {}, true );

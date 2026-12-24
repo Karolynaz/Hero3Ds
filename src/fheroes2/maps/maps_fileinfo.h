@@ -277,6 +277,10 @@ namespace Maps
     // Get all map files.
     MapsFileInfoList getAllMapFileInfos( const uint8_t humanPlayerCount );
 
+#if defined( TARGET_NINTENDO_3DS )
+    bool isMapFileInfoCached3DS( const uint8_t humanPlayerCount );
+#endif
+
     // Get all maps available for the Editor.
     MapsFileInfoList getEditorMapFileInfos();
 

@@ -2118,14 +2118,36 @@ namespace fheroes2
             else if ( wasCastleSubView )
                 threeDS::copyScaledIndexed( display.image(), display.width(), display.height(), 0, 0, 640, 480, frame.frozenTop.data() );
             const Point camera{};
-            if ( !nativeBattle && !wasCastleView && !wasCastleSubView )
-                for ( int y = 0; y < 240; ++y )
-                    for ( int x = 0; x < 400; ++x ) {
-                        if ( previousTop && !has3DSDialogTopOverlay() )
-                            frame.frozenTop[y * 400 + x] = previousTop[y * 400 + x];
-                        else if ( x + camera.x < display.width() && y + camera.y < display.height() )
-                            frame.frozenTop[y * 400 + x] = display.image()[( y + camera.y ) * display.width() + x + camera.x];
+            if ( !nativeBattle && !wasCastleView && !wasCastleSubView ) {
+                const bool wasAdventure = is3DSAdventureLayout();
+                if ( previousTop && !has3DSDialogTopOverlay() ) {
+                    std::copy_n( previousTop, 400 * 240, frame.frozenTop.data() );
+                }
+                else if ( previousTop || wasAdventure || wasCastleBuildView ) {
+                    const int copyW = std::min<int32_t>( 400, display.width() );
+                    const int copyH = std::min<int32_t>( 240, display.height() );
+                    for ( int y = 0; y < copyH; ++y ) {
+                        std::copy_n( display.image() + static_cast<size_t>( y ) * display.width(), copyW,
+                                     frame.frozenTop.data() + static_cast<size_t>( y ) * 400 );
                     }
+                }
+                else {
+                    // Standard 640x480 screen (Main Menu, New Game, Load Game, etc.):
+                    // downscale 2x into letterboxed 320x240 at x=40..359 without mutating savedCanvas.
+                    const int maxX = std::min<int>( 320, ( display.width() + 1 ) / 2 );
+                    for ( int y = 0; y < 240; ++y ) {
+                        const int sy = y * 2;
+                        if ( sy >= display.height() ) {
+                            break;
+                        }
+                        const uint8_t * srcRow = display.image() + static_cast<size_t>( sy ) * display.width();
+                        uint8_t * dstRow = frame.frozenTop.data() + static_cast<size_t>( y ) * 400 + 40;
+                        for ( int x = 0; x < maxX; ++x ) {
+                            dstRow[x] = srcRow[x * 2];
+                        }
+                    }
+                }
+            }
             if ( explicitLayout )
                 for ( int y = 0; y < 240; ++y )
                     std::copy_n( frame.frozenTop.data() + y * 400, std::min<int32_t>( 400, display.width() ), display.image() + y * display.width() );
@@ -2278,14 +2300,17 @@ namespace fheroes2
                 cursorROI.height = std::min<int32_t>( cursorROI.height, maxCursorBottomY - cursorROI.y );
             }
 #endif
-            if ( cursorROI.width > 0 && cursorROI.height > 0 ) {
-                const Sprite backup = Crop( *this, cursorROI.x, cursorROI.y, cursorROI.width, cursorROI.height );
+            if ( cursorROI.width > 0 && cursorROI.height > 0 && getActiveArea( cursorROI, width(), height() ) ) {
+                static Image cursorBackup;
+                if ( cursorBackup.empty() || !cursorBackup.singleLayer() || cursorBackup.width() < cursorROI.width || cursorBackup.height() < cursorROI.height ) {
+                    cursorBackup._disableTransformLayer();
+                    cursorBackup.resize( std::max<int32_t>( cursorBackup.width(), cursorROI.width ), std::max<int32_t>( cursorBackup.height(), cursorROI.height ) );
+                }
+                Copy( *this, cursorROI.x, cursorROI.y, cursorBackup, 0, 0, cursorROI.width, cursorROI.height );
                 Blit( cursorImage, 0, 0, *this, cursorROI.x, cursorROI.y, cursorROI.width, cursorROI.height );
 
                 // ROI must include cursor's area as well, otherwise cursor won't be rendered.
-                if ( !backup.empty() && getActiveArea( cursorROI, width(), height() ) ) {
-                    temp = getBoundaryRect( temp, cursorROI );
-                }
+                temp = getBoundaryRect( temp, cursorROI );
 
                 _renderFrame( temp );
 
@@ -2293,7 +2318,7 @@ namespace fheroes2
                     _postprocessing();
                 }
 
-                Copy( backup, 0, 0, *this, backup.x(), backup.y(), backup.width(), backup.height() );
+                Copy( cursorBackup, 0, 0, *this, cursorROI.x, cursorROI.y, cursorROI.width, cursorROI.height );
             }
             else {
                 _renderFrame( temp );

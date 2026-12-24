@@ -201,14 +201,6 @@ fheroes2::GameMode Game::NewSuccessionWarsCampaign()
 
 #if defined( TARGET_NINTENDO_3DS )
     fheroes2::drawMainMenuScreen();
-    {
-        auto & menuDisplay = fheroes2::Display::instance();
-        fheroes2::Image titleArt( 320, 240 );
-        titleArt._disableTransformLayer();
-        fheroes2::Resize( menuDisplay, titleArt );
-        fheroes2::Fill( menuDisplay, 0, 0, 400, 240, 0 );
-        fheroes2::Copy( titleArt, 0, 0, menuDisplay, 40, 0, 320, 240 );
-    }
     const int lord = fheroes2::show3DSMenu( _( "Choose your Lord" ), { _( "Roland" ), _( "Archibald" ) } );
     if ( lord < 0 ) {
         return fheroes2::GameMode::NEW_GAME;
@@ -313,14 +305,6 @@ fheroes2::GameMode Game::NewPriceOfLoyaltyCampaign()
 #if defined( TARGET_NINTENDO_3DS )
     Settings::Get().SetGameType( Game::TYPE_CAMPAIGN );
     fheroes2::drawMainMenuScreen();
-    {
-        auto & menuDisplay = fheroes2::Display::instance();
-        fheroes2::Image titleArt( 320, 240 );
-        titleArt._disableTransformLayer();
-        fheroes2::Resize( menuDisplay, titleArt );
-        fheroes2::Fill( menuDisplay, 0, 0, 400, 240, 0 );
-        fheroes2::Copy( titleArt, 0, 0, menuDisplay, 40, 0, 320, 240 );
-    }
     const int campaign
         = fheroes2::show3DSMenu( _( "Select your campaign" ), { _( "The Price of Loyalty" ), _( "Voyage Home" ), _( "Wizard's Isle" ), _( "Descendants" ) } );
     if ( campaign < 0 ) {
@@ -471,17 +455,6 @@ fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
     fheroes2::drawMainMenuScreen();
 
 #if defined( TARGET_NINTENDO_3DS )
-    // Keep the entire original title artwork with its existing aspect ratio.
-    // Native menu scopes subsequently display these top-screen pixels 1:1.
-    {
-        auto & menuDisplay = fheroes2::Display::instance();
-        fheroes2::Image titleArt( 320, 240 );
-        titleArt._disableTransformLayer();
-        fheroes2::Resize( menuDisplay, titleArt );
-        fheroes2::Fill( menuDisplay, 0, 0, 400, 240, 0 );
-        fheroes2::Copy( titleArt, 0, 0, menuDisplay, 40, 0, 320, 240 );
-    }
-
     if ( isProbablyDemoVersion ) {
         fheroes2::showStandardTextMessage( _( "Warning" ), _( "Only one scenario is available when using the demo game data." ), Dialog::OK );
     }

@@ -225,31 +225,44 @@ void Interface::AdventureMap::redraw( const uint32_t force )
 
 #if defined( TARGET_NINTENDO_3DS )
     // Semi-transparent black overlay strip across the top of the full 400x240 adventure map.
+    static PlayerColor lastOverlayColor = PlayerColor::NONE;
+    static Funds lastOverlayFunds;
+    static bool hasOverlay = false;
     if ( world.CountDay() != 0 ) {
-        static fheroes2::Image resourceOverlay( 400, 18 );
-        resourceOverlay.reset();
-        const auto & funds = world.GetKingdom( conf.CurrentColor() ).GetFunds();
-        const int resources[] = { Resource::WOOD, Resource::MERCURY, Resource::ORE, Resource::SULFUR, Resource::CRYSTAL, Resource::GEMS, Resource::GOLD };
-        static const std::vector<fheroes2::Image> icons = []() {
-            std::vector<fheroes2::Image> result;
-            for ( uint32_t i = 0; i < 7; ++i ) {
-                const auto & original = Assets::getImage( ICN::RESOURCE, i );
-                fheroes2::Image icon( 14, 14 );
-                fheroes2::Resize( original, icon );
-                result.emplace_back( std::move( icon ) );
+        const PlayerColor curColor = conf.CurrentColor();
+        const auto & funds = world.GetKingdom( curColor ).GetFunds();
+        const bool fundsSame = ( funds.wood == lastOverlayFunds.wood && funds.mercury == lastOverlayFunds.mercury && funds.ore == lastOverlayFunds.ore
+                                 && funds.sulfur == lastOverlayFunds.sulfur && funds.crystal == lastOverlayFunds.crystal && funds.gems == lastOverlayFunds.gems
+                                 && funds.gold == lastOverlayFunds.gold );
+        if ( !hasOverlay || curColor != lastOverlayColor || !fundsSame ) {
+            static fheroes2::Image resourceOverlay( 400, 18 );
+            resourceOverlay.reset();
+            const int resources[] = { Resource::WOOD, Resource::MERCURY, Resource::ORE, Resource::SULFUR, Resource::CRYSTAL, Resource::GEMS, Resource::GOLD };
+            static const std::vector<fheroes2::Image> icons = []() {
+                std::vector<fheroes2::Image> result;
+                for ( uint32_t i = 0; i < 7; ++i ) {
+                    const auto & original = Assets::getImage( ICN::RESOURCE, i );
+                    fheroes2::Image icon( 14, 14 );
+                    fheroes2::Resize( original, icon );
+                    result.emplace_back( std::move( icon ) );
+                }
+                return result;
+            }();
+            for ( size_t i = 0; i < 7; ++i ) {
+                const int32_t x = 6 + static_cast<int32_t>( i ) * 56;
+                fheroes2::Blit( icons[i], resourceOverlay, x, 2 );
+                fheroes2::Text text( fheroes2::abbreviateNumber( funds.Get( resources[i] ) ), fheroes2::FontType::smallWhite() );
+                text.draw( x + 16, 5, resourceOverlay );
             }
-            return result;
-        }();
-        for ( size_t i = 0; i < 7; ++i ) {
-            const int32_t x = 6 + static_cast<int32_t>( i ) * 56;
-            fheroes2::Blit( icons[i], resourceOverlay, x, 2 );
-            fheroes2::Text text( fheroes2::abbreviateNumber( funds.Get( resources[i] ) ), fheroes2::FontType::smallWhite() );
-            text.draw( x + 16, 5, resourceOverlay );
+            fheroes2::set3DSAdventureResourceOverlay( resourceOverlay.image(), resourceOverlay.transform(), resourceOverlay.width(), resourceOverlay.height() );
+            lastOverlayColor = curColor;
+            lastOverlayFunds = funds;
+            hasOverlay = true;
         }
-        fheroes2::set3DSAdventureResourceOverlay( resourceOverlay.image(), resourceOverlay.transform(), resourceOverlay.width(), resourceOverlay.height() );
     }
-    else {
+    else if ( hasOverlay ) {
         fheroes2::set3DSAdventureResourceOverlay( nullptr, nullptr, 0, 0 );
+        hasOverlay = false;
     }
 #endif
     _redraw = 0;

@@ -727,11 +727,50 @@ IStreamBase & Maps::operator>>( IStreamBase & stream, FileInfo & fi )
     return stream;
 }
 
+#if defined( TARGET_NINTENDO_3DS )
+namespace
+{
+    struct CachedMapList3DS
+    {
+        uint8_t humanCount{ 0 };
+        bool polSupported{ false };
+        fheroes2::SupportedLanguage lang{ fheroes2::SupportedLanguage::English };
+        MapsFileInfoList maps;
+    };
+
+    std::vector<CachedMapList3DS> & mapListCache3DS()
+    {
+        static std::vector<CachedMapList3DS> cache;
+        return cache;
+    }
+}
+
+bool Maps::isMapFileInfoCached3DS( const uint8_t humanPlayerCount )
+{
+    const bool isPOLSupported = Settings::Get().isPriceOfLoyaltySupported();
+    const auto currentLanguage = fheroes2::getCurrentLanguage();
+    for ( const auto & entry : mapListCache3DS() ) {
+        if ( entry.humanCount == humanPlayerCount && entry.polSupported == isPOLSupported && entry.lang == currentLanguage ) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 MapsFileInfoList Maps::getAllMapFileInfos( const uint8_t humanPlayerCount )
 {
-    ListFiles maps = Settings::FindFiles( "maps", ".mp2", false );
-
     const bool isPOLSupported = Settings::Get().isPriceOfLoyaltySupported();
+#if defined( TARGET_NINTENDO_3DS )
+    const auto currentLanguage = fheroes2::getCurrentLanguage();
+    for ( const auto & entry : mapListCache3DS() ) {
+        if ( entry.humanCount == humanPlayerCount && entry.polSupported == isPOLSupported && entry.lang == currentLanguage ) {
+            return entry.maps;
+        }
+    }
+#endif
+
+    ListFiles maps = Settings::FindFiles( "maps", ".mp2", false );
 
     if ( isPOLSupported ) {
         maps.Append( Settings::FindFiles( "maps", ".mx2", false ) );
@@ -751,6 +790,10 @@ MapsFileInfoList Maps::getAllMapFileInfos( const uint8_t humanPlayerCount )
     }
 
     std::sort( validMaps.begin(), validMaps.end(), Maps::FileInfo::CompareByMapName{} );
+
+#if defined( TARGET_NINTENDO_3DS )
+    mapListCache3DS().push_back( { humanPlayerCount, isPOLSupported, currentLanguage, validMaps } );
+#endif
 
     return validMaps;
 }

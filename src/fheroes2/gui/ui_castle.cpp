@@ -310,7 +310,8 @@ namespace fheroes2
         footer._disableTransformLayer();
         footer.fill( 0 );
 
-        DrawRect( footer, { 0, 0, footerWidth, footerHeight }, GetColorId( 0xC8, 0xA8, 0x38 ) );
+        static const uint8_t footerBorderColor = GetColorId( 0xC8, 0xA8, 0x38 );
+        DrawRect( footer, { 0, 0, footerWidth, footerHeight }, footerBorderColor );
 
         const Sprite & exitSprite = Assets::getImage( ICN::BUTTON_EXIT_TOWN, exitPressed ? 1 : 0 );
         const int32_t exitX = footerWidth - 5 - exitSprite.width();
@@ -371,9 +372,22 @@ namespace fheroes2
 
     void update3DSCastleResourceFooter( const Funds & kingdomTreasures, const bool exitPressed )
     {
+        static Funds lastFunds;
+        static bool lastExitPressed = false;
+        int curW = 0;
+        int curH = 0;
+        const bool active = ( get3DSCastleFooter( curW, curH ) != nullptr );
+        const bool fundsSame = ( kingdomTreasures.wood == lastFunds.wood && kingdomTreasures.mercury == lastFunds.mercury && kingdomTreasures.ore == lastFunds.ore
+                                 && kingdomTreasures.sulfur == lastFunds.sulfur && kingdomTreasures.crystal == lastFunds.crystal && kingdomTreasures.gems == lastFunds.gems
+                                 && kingdomTreasures.gold == lastFunds.gold );
+        if ( active && lastExitPressed == exitPressed && fundsSame ) {
+            return;
+        }
         Rect exitRect;
         const Image footer = render3DSCastleResourceFooter( kingdomTreasures, exitPressed, exitRect );
         set3DSCastleFooter( footer.image(), footer.width(), footer.height(), exitRect );
+        lastFunds = kingdomTreasures;
+        lastExitPressed = exitPressed;
     }
 #endif
 
@@ -381,6 +395,9 @@ namespace fheroes2
     {
 #if defined( TARGET_NINTENDO_3DS )
         if ( fheroes2::is3DSCastleView() ) {
+            static const uint8_t bannerFill = fheroes2::GetColorId( 64, 38, 20 );
+            static const uint8_t bannerOuter = fheroes2::GetColorId( 196, 154, 72 );
+            static const uint8_t bannerInner = fheroes2::GetColorId( 36, 20, 10 );
             fheroes2::Text text( castle.GetName(), fheroes2::FontType::normalWhite() );
             if ( text.width() > 350 ) {
                 text.set( castle.GetName(), fheroes2::FontType::smallWhite() );
@@ -389,9 +406,9 @@ namespace fheroes2
             constexpr int32_t bannerH = 22;
             fheroes2::Image banner( bannerW, bannerH );
             banner._disableTransformLayer();
-            banner.fill( fheroes2::GetColorId( 64, 38, 20 ) );
-            fheroes2::DrawRect( banner, { 0, 0, bannerW, bannerH }, fheroes2::GetColorId( 196, 154, 72 ) );
-            fheroes2::DrawRect( banner, { 1, 1, bannerW - 2, bannerH - 2 }, fheroes2::GetColorId( 36, 20, 10 ) );
+            banner.fill( bannerFill );
+            fheroes2::DrawRect( banner, { 0, 0, bannerW, bannerH }, bannerOuter );
+            fheroes2::DrawRect( banner, { 1, 1, bannerW - 2, bannerH - 2 }, bannerInner );
             text.draw( ( bannerW - text.width() ) / 2, ( bannerH - text.height() ) / 2 + 1, banner );
             fheroes2::set3DSCastleTopBanner( banner.image(), banner.width(), banner.height(), ( 400 - bannerW ) / 2, 240 - bannerH );
             return;

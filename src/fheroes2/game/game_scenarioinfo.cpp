@@ -637,7 +637,24 @@ fheroes2::GameMode Game::SelectScenario( const uint8_t humanPlayerCount )
 
     AudioManager::PlayMusicAsync( MUS::MAINMENU, Music::PlaybackMode::RESUME_AND_PLAY_INFINITE );
 
-    MapsFileInfoList maps = Maps::getAllMapFileInfos( humanPlayerCount );
+    MapsFileInfoList maps;
+#if defined( TARGET_NINTENDO_3DS )
+    if ( !Maps::isMapFileInfoCached3DS( humanPlayerCount ) ) {
+        fheroes2::drawMainMenuScreen();
+        const fheroes2::Scope3DSNativeDialog loadingScope( false );
+        fheroes2::set3DSDialogDimBackground( false );
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Loading" ) );
+        const fheroes2::Text loadingText( _( "Scanning maps..." ), fheroes2::FontType::normalWhite() );
+        loadingText.draw( 160 - loadingText.width() / 2, 350, fheroes2::Display::instance() );
+        fheroes2::Display::instance().render();
+        maps = Maps::getAllMapFileInfos( humanPlayerCount );
+    }
+    else {
+        maps = Maps::getAllMapFileInfos( humanPlayerCount );
+    }
+#else
+    maps = Maps::getAllMapFileInfos( humanPlayerCount );
+#endif
     if ( maps.empty() ) {
         fheroes2::showStandardTextMessage( _( "Warning" ), _( "No maps available!" ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
