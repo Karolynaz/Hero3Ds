@@ -767,6 +767,7 @@ void Game::ShowCredits( const bool keepMainMenuBorders )
     const int32_t contentH = static_cast<int32_t>( entries.size() ) * lineHeight + textRoi.height;
     const int32_t maxScroll = std::max<int32_t>( 0, contentH - textRoi.height );
     double scroll = 0.0;
+    double autoDelay = 1.5;
     bool autoScroll = true;
 
     const fheroes2::Rect btnBackRect{ 60, 240 + 188, 200, 32 };
@@ -787,7 +788,7 @@ void Game::ShowCredits( const bool keepMainMenuBorders )
                 if ( txt.width() > textRoi.width ) {
                     txt.fitToOneRow( textRoi.width );
                 }
-                txt.drawInRoi( textRoi.x + ( textRoi.width - txt.width() ) / 2, y, textRoi.width, display, textRoi );
+                txt.drawInRoi( textRoi.x, y, textRoi.width, display, textRoi );
             }
             y += lineHeight;
         }
@@ -805,9 +806,9 @@ void Game::ShowCredits( const bool keepMainMenuBorders )
         const fheroes2::Sprite & drag = Assets::getImage( ICN::DRAGBLAK, 5 );
         const fheroes2::Sprite & pal = Assets::getImage( ICN::PALADIN2, 23 );
         const fheroes2::Sprite & cyc = Assets::getImage( ICN::CYCLOPS, 38 );
-        fheroes2::Blit( drag, display, showcase.x + 12, showcase.y + ( showcase.height - drag.height() ) / 2 );
-        fheroes2::Blit( pal, display, showcase.x + ( showcase.width - pal.width() ) / 2, showcase.y + ( showcase.height - pal.height() ) / 2 );
-        fheroes2::Blit( cyc, display, showcase.x + showcase.width - cyc.width() - 12, showcase.y + ( showcase.height - cyc.height() ) / 2 );
+        fheroes2::drawFittedSprite3DS( drag, display, { showcase.x + 6, showcase.y + 6, 88, 94 } );
+        fheroes2::drawFittedSprite3DS( pal, display, { showcase.x + 6 + 92, showcase.y + 6, 88, 94 } );
+        fheroes2::drawFittedSprite3DS( cyc, display, { showcase.x + 6 + 184, showcase.y + 6, 88, 94 } );
 
         const fheroes2::Text hint( _( "Circle Pad / D-Pad: Scroll" ), fheroes2::FontType::smallYellow() );
         hint.draw( ( 320 - hint.width() ) / 2, 240 + 162, display );
@@ -850,9 +851,15 @@ void Game::ShowCredits( const bool keepMainMenuBorders )
             scroll = std::clamp( scroll + 120.0 * dt, 0.0, static_cast<double>( maxScroll ) );
         }
         else if ( autoScroll ) {
-            scroll += 18.0 * dt;
-            if ( scroll >= static_cast<double>( maxScroll ) ) {
-                scroll = 0.0;
+            if ( autoDelay > 0.0 ) {
+                autoDelay = std::max( 0.0, autoDelay - dt );
+            }
+            else {
+                scroll += 18.0 * dt;
+                if ( scroll >= static_cast<double>( maxScroll ) ) {
+                    scroll = 0.0;
+                    autoDelay = 1.5;
+                }
             }
         }
 

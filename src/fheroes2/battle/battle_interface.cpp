@@ -3710,73 +3710,6 @@ void Battle::Interface::FadeArena( const bool clearMessageLog )
 
 void Battle::Interface::_openBattleSettingsDialog()
 {
-#if defined( TARGET_NINTENDO_3DS )
-    Settings & conf = Settings::Get();
-    const bool showGrid = conf.BattleShowGrid();
-    bool changed = false;
-    int initialFocus = 0;
-
-    while ( true ) {
-        std::string turnOrderText = _( "Off" );
-        switch ( conf.getBattleTurnOrderState() ) {
-        case BattleTurnOrderState::TOP:
-            turnOrderText = _( "Top" );
-            break;
-        case BattleTurnOrderState::BOTTOM:
-            turnOrderText = _( "Bottom" );
-            break;
-        default:
-            break;
-        }
-
-        const std::vector<std::string> labels{ _( "Battle Speed" ) + std::string( ": " ) + std::to_string( conf.BattleSpeed() ),
-                                               _( "Grid" ) + std::string( ": " ) + ( conf.BattleShowGrid() ? _( "On" ) : _( "Off" ) ),
-                                               _( "Damage Info" ) + std::string( ": " ) + ( conf.isBattleShowDamageInfoEnabled() ? _( "On" ) : _( "Off" ) ),
-                                               _( "Turn Order" ) + std::string( ": " ) + turnOrderText,
-                                               _( "Auto Spells" ) + std::string( ": " ) + ( conf.BattleAutoSpellcast() ? _( "On" ) : _( "Off" ) ),
-                                               _( "Audio Settings" ) };
-
-        const std::string information = _( "Customize battle speed, grid visibility, damage popup, turn order bar, or audio." );
-        const int choice = fheroes2::show3DSMenu( _( "Battle Settings" ), labels, {}, true, information, initialFocus );
-        if ( choice < 0 ) {
-            break;
-        }
-
-        initialFocus = choice;
-        if ( choice == 0 ) {
-            conf.SetBattleSpeed( conf.BattleSpeed() % 10 + 1 );
-            Game::UpdateGameSpeed();
-            changed = true;
-        }
-        else if ( choice == 1 ) {
-            conf.SetBattleGrid( !conf.BattleShowGrid() );
-            changed = true;
-        }
-        else if ( choice == 2 ) {
-            conf.setBattleDamageInfo( !conf.isBattleShowDamageInfoEnabled() );
-            changed = true;
-        }
-        else if ( choice == 3 ) {
-            conf.switchToNextBattleTurnOrderState();
-            changed = true;
-        }
-        else if ( choice == 4 ) {
-            conf.setBattleAutoSpellcast( !conf.BattleAutoSpellcast() );
-            changed = true;
-        }
-        else {
-            changed |= fheroes2::show3DSAudioSettings( false );
-        }
-    }
-
-    if ( changed ) {
-        conf.Save( Settings::configFileName );
-    }
-
-    if ( showGrid != conf.BattleShowGrid() ) {
-        _redrawBattleGround();
-    }
-#else
     const Settings & conf = Settings::Get();
     const bool showGrid = conf.BattleShowGrid();
     const bool isTurnOrderInsideWindow{ TurnOrder::isRenderingInsideBattlefieldWindow( border.GetRect() ) };
@@ -3787,7 +3720,6 @@ void Battle::Interface::_openBattleSettingsDialog()
         // The grid setting has changed. Update for the Battlefield ground.
         _redrawBattleGround();
     }
-#endif
 }
 
 #if defined( TARGET_NINTENDO_3DS )
