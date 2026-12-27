@@ -910,6 +910,7 @@ bool Dialog::inputString( const fheroes2::TextBase & title, const fheroes2::Text
     }
 
     return !result.empty();
+#endif
 }
 
 int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeMax, int32_t & redistributeCount, bool & useFastSplit, const std::string & troopName )
