@@ -1755,24 +1755,33 @@ void Battle::Interface::RedrawArmies()
                 RedrawCastle( *castle, Arena::CATAPULT_POS );
             }
 
-            std::vector<const Unit *> deadTroopBeforeWall;
-            std::vector<const Unit *> deadTroopAfterWall;
+            _rowDeadBefore.clear();
+            _rowDeadAfter.clear();
+            _rowCounterBefore.clear();
+            _rowCounterAfter.clear();
+            _rowTroopBefore.clear();
+            _rowTroopAfter.clear();
+            _rowMovingBefore.clear();
+            _rowMovingAfter.clear();
+            _rowDownBefore.clear();
+            _rowDownAfter.clear();
+            _rowOverlayBefore.clear();
+            _rowOverlayAfter.clear();
 
-            std::vector<const Unit *> troopCounterBeforeWall;
-            std::vector<const Unit *> troopCounterAfterWall;
-
-            std::vector<const Unit *> troopBeforeWall;
-            std::vector<const Unit *> troopAfterWall;
-            std::vector<const Unit *> movingTroopBeforeWall;
-
-            std::vector<const Unit *> downwardMovingTroopBeforeWall;
-            std::vector<const Unit *> downwardMovingTroopAfterWall;
-            std::vector<const Unit *> movingTroopAfterWall;
-
+            auto & deadTroopBeforeWall = _rowDeadBefore;
+            auto & deadTroopAfterWall = _rowDeadAfter;
+            auto & troopCounterBeforeWall = _rowCounterBefore;
+            auto & troopCounterAfterWall = _rowCounterAfter;
+            auto & troopBeforeWall = _rowTroopBefore;
+            auto & troopAfterWall = _rowTroopAfter;
+            auto & movingTroopBeforeWall = _rowMovingBefore;
+            auto & downwardMovingTroopBeforeWall = _rowDownBefore;
+            auto & downwardMovingTroopAfterWall = _rowDownAfter;
+            auto & movingTroopAfterWall = _rowMovingAfter;
             // Overlay sprites for troops (i.e. spell effect animation) should be rendered after rendering all troops
             // for current row so the next troop will not be rendered over the overlay sprite.
-            std::vector<const UnitSpellEffectInfo *> troopOverlaySpriteBeforeWall;
-            std::vector<const UnitSpellEffectInfo *> troopOverlaySpriteAfterWall;
+            auto & troopOverlaySpriteBeforeWall = _rowOverlayBefore;
+            auto & troopOverlaySpriteAfterWall = _rowOverlayAfter;
 
             const int32_t wallCellId = wallCellIds[cellRowId];
 
@@ -1930,10 +1939,14 @@ void Battle::Interface::RedrawArmies()
             }
         }
         else {
-            std::vector<const Unit *> troopCounter;
-            std::vector<const Unit *> troop;
-            std::vector<const Unit *> downwardMovingTroop;
-            std::vector<const UnitSpellEffectInfo *> troopOverlaySprite;
+            _rowTroopCounters.clear();
+            _rowTroops.clear();
+            _rowDownwardMoving.clear();
+            _rowOverlays.clear();
+            auto & troopCounter = _rowTroopCounters;
+            auto & troop = _rowTroops;
+            auto & downwardMovingTroop = _rowDownwardMoving;
+            auto & troopOverlaySprite = _rowOverlays;
 
             for ( int32_t cellColumnId = 0; cellColumnId < Board::widthInCells; ++cellColumnId ) {
                 const int32_t cellId = cellRowId * Board::widthInCells + cellColumnId;
@@ -2285,44 +2298,49 @@ void Battle::Interface::RedrawCover()
     const int cursorType = Cursor::Get().Themes();
 
     if ( cell && _currentUnit && Settings::Get().BattleShowMouseShadow() ) {
-        std::set<const Cell *> highlightedCells;
+        std::array<const Cell *, 24> highlightedArr{};
+        size_t highlightedCount = 0;
+        const auto addHighlighted = [&highlightedArr, &highlightedCount]( const Cell * c ) {
+            if ( c == nullptr ) {
+                return;
+            }
+            for ( size_t i = 0; i < highlightedCount; ++i ) {
+                if ( highlightedArr[i] == c ) {
+                    return;
+                }
+            }
+            if ( highlightedCount < highlightedArr.size() ) {
+                highlightedArr[highlightedCount++] = c;
+            }
+        };
 
         if ( humanturn_spell.isValid() ) {
             switch ( humanturn_spell.GetID() ) {
             case Spell::COLDRING: {
                 for ( const int32_t around : Board::GetAroundIndexes( _currentCellIndex ) ) {
-                    const Cell * nearbyCell = Board::GetCell( around );
-                    if ( nearbyCell != nullptr ) {
-                        highlightedCells.emplace( nearbyCell );
-                    }
+                    addHighlighted( Board::GetCell( around ) );
                 }
                 break;
             }
             case Spell::FIREBALL:
             case Spell::METEORSHOWER: {
-                highlightedCells.emplace( cell );
+                addHighlighted( cell );
                 for ( const int32_t around : Board::GetAroundIndexes( _currentCellIndex ) ) {
-                    const Cell * nearbyCell = Board::GetCell( around );
-                    if ( nearbyCell != nullptr ) {
-                        highlightedCells.emplace( nearbyCell );
-                    }
+                    addHighlighted( Board::GetCell( around ) );
                 }
                 break;
             }
             case Spell::FIREBLAST: {
-                highlightedCells.emplace( cell );
+                addHighlighted( cell );
                 for ( const int32_t around : Board::GetDistanceIndexes( _currentCellIndex, 2 ) ) {
-                    const Cell * nearbyCell = Board::GetCell( around );
-                    if ( nearbyCell != nullptr ) {
-                        highlightedCells.emplace( nearbyCell );
-                    }
+                    addHighlighted( Board::GetCell( around ) );
                 }
                 break;
             }
             case Spell::TELEPORT: {
                 switch ( cursorType ) {
                 case Cursor::WAR_NONE:
-                    highlightedCells.emplace( cell );
+                    addHighlighted( cell );
                     break;
                 case Cursor::SP_TELEPORT:
                     if ( Board::isValidIndex( _teleportSpellSrcIdx ) ) {
@@ -2332,16 +2350,16 @@ void Battle::Interface::RedrawCover()
                         const Position pos = Position::GetPosition( *unitToTeleport, _currentCellIndex );
                         assert( pos.GetHead() != nullptr );
 
-                        highlightedCells.emplace( pos.GetHead() );
+                        addHighlighted( pos.GetHead() );
 
                         if ( unitToTeleport->isWide() ) {
                             assert( pos.GetTail() != nullptr );
 
-                            highlightedCells.emplace( pos.GetTail() );
+                            addHighlighted( pos.GetTail() );
                         }
                     }
                     else {
-                        highlightedCells.emplace( cell );
+                        addHighlighted( cell );
                     }
                     break;
                 default:
@@ -2352,18 +2370,15 @@ void Battle::Interface::RedrawCover()
                 break;
             }
             default:
-                highlightedCells.emplace( cell );
+                addHighlighted( cell );
                 break;
             }
         }
         else if ( _currentUnit->isAbilityPresent( fheroes2::MonsterAbilityType::AREA_SHOT )
                   && ( cursorType == Cursor::WAR_ARROW || cursorType == Cursor::WAR_BROKENARROW ) ) {
-            highlightedCells.emplace( cell );
+            addHighlighted( cell );
             for ( const int32_t around : Board::GetAroundIndexes( _currentCellIndex ) ) {
-                const Cell * nearbyCell = Board::GetCell( around );
-                if ( nearbyCell != nullptr ) {
-                    highlightedCells.emplace( nearbyCell );
-                }
+                addHighlighted( Board::GetCell( around ) );
             }
         }
         else if ( _currentUnit->isWide() && ( cursorType == Cursor::WAR_MOVE || cursorType == Cursor::WAR_FLY ) ) {
@@ -2372,13 +2387,13 @@ void Battle::Interface::RedrawCover()
             assert( pos.GetHead() != nullptr );
             assert( pos.GetTail() != nullptr );
 
-            highlightedCells.emplace( pos.GetHead() );
-            highlightedCells.emplace( pos.GetTail() );
+            addHighlighted( pos.GetHead() );
+            addHighlighted( pos.GetTail() );
         }
         else if ( cursorType == Cursor::SWORD_TOPLEFT || cursorType == Cursor::SWORD_TOPRIGHT || cursorType == Cursor::SWORD_BOTTOMLEFT
                   || cursorType == Cursor::SWORD_BOTTOMRIGHT || cursorType == Cursor::SWORD_LEFT || cursorType == Cursor::SWORD_RIGHT || cursorType == Cursor::SWORD_TOP
                   || cursorType == Cursor::SWORD_BOTTOM ) {
-            highlightedCells.emplace( cell );
+            addHighlighted( cell );
 
             AttackDirection direction = AttackDirection::UNKNOWN;
             if ( cursorType == Cursor::SWORD_TOPLEFT ) {
@@ -2414,19 +2429,19 @@ void Battle::Interface::RedrawCover()
             const Position pos = calculateAttackPosition( *_currentUnit, _currentCellIndex, direction );
             assert( pos.GetHead() != nullptr );
 
-            highlightedCells.emplace( pos.GetHead() );
+            addHighlighted( pos.GetHead() );
 
             if ( _currentUnit->isWide() ) {
                 assert( pos.GetTail() != nullptr );
 
-                highlightedCells.emplace( pos.GetTail() );
+                addHighlighted( pos.GetTail() );
             }
 
             if ( _currentUnit->isDoubleCellAttack() ) {
                 const Cell * secondAttackedCell = Board::GetCell( _currentCellIndex, Board::GetReflectDirection( attackingCellDirection ) );
 
                 if ( secondAttackedCell ) {
-                    highlightedCells.emplace( secondAttackedCell );
+                    addHighlighted( secondAttackedCell );
                 }
             }
             else if ( _currentUnit->isAllAdjacentCellsAttack() ) {
@@ -2442,20 +2457,21 @@ void Battle::Interface::RedrawCover()
                     const Unit * nearbyUnit = nearbyCell->GetUnit();
 
                     if ( nearbyUnit && nearbyUnit->GetColor() != _currentUnit->GetCurrentColor() ) {
-                        highlightedCells.emplace( nearbyCell );
+                        addHighlighted( nearbyCell );
                     }
                 }
             }
         }
         else {
-            highlightedCells.emplace( cell );
+            addHighlighted( cell );
         }
 
-        assert( !highlightedCells.empty() );
+        assert( highlightedCount > 0 );
 
         const HeroBase * currentCommander = arena.GetCurrentCommander();
 
-        for ( const Cell * highlightedCell : highlightedCells ) {
+        for ( size_t hi = 0; hi < highlightedCount; ++hi ) {
+            const Cell * highlightedCell = highlightedArr[hi];
             assert( highlightedCell != nullptr );
 
             bool isApplicable = highlightedCell->isPassable( false );
@@ -2552,14 +2568,16 @@ void Battle::Interface::_redrawBattleGround()
         const fheroes2::Sprite & sprite2 = Assets::getImage( castleBackgroundIcnId, castle->isFortificationBuilt() ? 4 : 3 );
         fheroes2::Blit( sprite2, _battleGround, sprite2.x(), sprite2.y() );
     }
+
+    ++_battleGroundVersion;
+    _coverStaticCacheValid = false;
 }
 
 void Battle::Interface::_redrawCoverStatic()
 {
-    fheroes2::Copy( _battleGround, _mainSurface );
-
     if ( _movingUnit != nullptr ) {
         // Do not show movement area while units are in action.
+        fheroes2::Copy( _battleGround, _mainSurface );
         return;
     }
 
@@ -2567,15 +2585,44 @@ void Battle::Interface::_redrawCoverStatic()
     const bool showCurrentUnitMoveShadow = conf.BattleShowMoveShadow();
     if ( !showCurrentUnitMoveShadow && _highlightUnitMovementArea == nullptr ) {
         // Display movement area only if the associated option is enabled.
+        fheroes2::Copy( _battleGround, _mainSurface );
         return;
     }
 
     if ( _currentUnit == nullptr || ( _currentUnit->GetCurrentControl() & CONTROL_AI ) ) {
         // No current unit is selected or this unit is controlled by AI.
+        fheroes2::Copy( _battleGround, _mainSurface );
         return;
     }
 
     Board & board = *Arena::GetBoard();
+
+    // Fast FNV-1a board occupancy/obstacle hash so idle & hover frames skip all 99 pathfinding checks + shadow blits.
+    uint64_t boardHash = 14695981039346656037ULL;
+    for ( const Cell & cell : board ) {
+        const uintptr_t unitPtr = reinterpret_cast<uintptr_t>( cell.GetUnit() );
+        const uint64_t obj = static_cast<uint64_t>( cell.GetObject() );
+        boardHash ^= static_cast<uint64_t>( unitPtr );
+        boardHash *= 1099511628211ULL;
+        boardHash ^= obj;
+        boardHash *= 1099511628211ULL;
+    }
+
+    const int32_t curUnitHead = _currentUnit->GetHeadIndex();
+    const uint32_t curUnitSpeed = _currentUnit->GetSpeed();
+    const bool curUnitMoved = _currentUnit->Modes( Battle::TR_MOVED );
+    const PlayerColor curUnitColor = _currentUnit->GetColor();
+    const bool showGrid = conf.BattleShowGrid();
+
+    if ( _coverStaticCacheValid && _coverStaticCacheBgVersion == _battleGroundVersion && _coverStaticCacheUnit == _currentUnit
+         && _coverStaticCacheUnitHead == curUnitHead && _coverStaticCacheUnitSpeed == curUnitSpeed && _coverStaticCacheUnitMoved == curUnitMoved
+         && _coverStaticCacheUnitColor == curUnitColor && _coverStaticCacheHighlightUnit == _highlightUnitMovementArea && _coverStaticCacheBoardHash == boardHash
+         && _coverStaticCacheMoveShadow == showCurrentUnitMoveShadow && _coverStaticCacheGrid == showGrid ) {
+        fheroes2::Copy( _coverStaticCache, _mainSurface );
+        return;
+    }
+
+    fheroes2::Copy( _battleGround, _mainSurface );
 
     std::array<bool, Board::sizeInCells> processedCells{ false };
     assert( board.size() == processedCells.size() );
@@ -2619,24 +2666,39 @@ void Battle::Interface::_redrawCoverStatic()
         }
     }
 
-    if ( !showCurrentUnitMoveShadow ) {
-        return;
-    }
+    if ( showCurrentUnitMoveShadow ) {
+        const fheroes2::Image & shadowImage = showGrid ? _hexagonGridShadow : _hexagonShadow;
 
-    const fheroes2::Image & shadowImage = conf.BattleShowGrid() ? _hexagonGridShadow : _hexagonShadow;
+        for ( const Cell & cell : board ) {
+            if ( processedCells[cell.GetIndex()] ) {
+                continue;
+            }
 
-    for ( const Cell & cell : board ) {
-        if ( processedCells[cell.GetIndex()] ) {
-            continue;
-        }
+            const Position pos = Position::GetReachable( *_currentUnit, cell.GetIndex() );
+            if ( pos.GetHead() != nullptr ) {
+                assert( pos.isValidForUnit( _currentUnit ) );
 
-        const Position pos = Position::GetReachable( *_currentUnit, cell.GetIndex() );
-        if ( pos.GetHead() != nullptr ) {
-            assert( pos.isValidForUnit( _currentUnit ) );
-
-            fheroes2::Blit( shadowImage, _mainSurface, cell.GetPos().x, cell.GetPos().y );
+                fheroes2::Blit( shadowImage, _mainSurface, cell.GetPos().x, cell.GetPos().y );
+            }
         }
     }
+
+    if ( _coverStaticCache.width() != _mainSurface.width() || _coverStaticCache.height() != _mainSurface.height() ) {
+        _coverStaticCache.resize( _mainSurface.width(), _mainSurface.height() );
+        _coverStaticCache._disableTransformLayer();
+    }
+    fheroes2::Copy( _mainSurface, _coverStaticCache );
+    _coverStaticCacheBgVersion = _battleGroundVersion;
+    _coverStaticCacheUnit = _currentUnit;
+    _coverStaticCacheUnitHead = curUnitHead;
+    _coverStaticCacheUnitSpeed = curUnitSpeed;
+    _coverStaticCacheUnitMoved = curUnitMoved;
+    _coverStaticCacheUnitColor = curUnitColor;
+    _coverStaticCacheHighlightUnit = _highlightUnitMovementArea;
+    _coverStaticCacheBoardHash = boardHash;
+    _coverStaticCacheMoveShadow = showCurrentUnitMoveShadow;
+    _coverStaticCacheGrid = showGrid;
+    _coverStaticCacheValid = true;
 }
 
 void Battle::Interface::RedrawCastle( const Castle & castle, const int32_t cellId )

@@ -331,14 +331,16 @@ namespace
         int initial = 0;
         for ( size_t i = 0; i < lists.size(); ++i ) {
             if ( lists[i].filename == lastfile ) {
-                initial = static_cast<int>( i ) + ( isEditing ? 1 : 0 );
+                initial = static_cast<int>( i ) + ( isEditing ? 2 : 0 );
                 break;
             }
         }
         while ( true ) {
             std::vector<std::string> labels;
+            const int extraEntries = isEditing ? 2 : 0;
             if ( isEditing ) {
                 labels.emplace_back( _( "New Save" ) );
+                labels.emplace_back( _( "New Save (Custom Name)" ) );
             }
             for ( const auto & entry : lists ) {
                 labels.emplace_back( System::GetStem( entry.filename ) );
@@ -357,10 +359,12 @@ namespace
                 if ( idx < 0 || static_cast<size_t>( idx ) >= labels.size() ) {
                     return {};
                 }
-                const bool newSave = isEditing && idx == 0;
-                const auto & info = newSave ? Settings::Get().getCurrentMapInfo() : lists[static_cast<size_t>( idx ) - ( isEditing ? 1 : 0 )];
+                const bool newSave = isEditing && idx < extraEntries;
+                const bool customName = isEditing && idx == 1;
+                const auto & info = newSave ? Settings::Get().getCurrentMapInfo() : lists[static_cast<size_t>( idx - extraEntries )];
                 const std::string path = newSave ? lastfile : info.filename;
-                std::string details = std::string( _( "File" ) ) + ": " + System::GetStem( path ) + "\n" + _( "Map" ) + ": " + info.name + "\n"
+                std::string details = std::string( _( "File" ) ) + ": " + ( customName ? std::string( _( "Enter name" ) ) : System::GetStem( path ) ) + "\n"
+                                      + _( "Map" ) + ": " + info.name + "\n"
                                       + std::to_string( info.width ) + "x" + std::to_string( info.height ) + "\n" + _( "Month" ) + ": "
                                       + std::to_string( newSave ? world.GetMonth() : info.worldMonth ) + "  " + _( "Week" ) + ": "
                                       + std::to_string( newSave ? world.GetWeek() : info.worldWeek ) + "  " + _( "Day" ) + ": "
@@ -383,9 +387,9 @@ namespace
                 return {};
             }
             if ( selected == -2 ) {
-                const bool onNewSave = isEditing && outFocus == 0;
-                if ( !onNewSave && outFocus >= 0 ) {
-                    const size_t listIdx = static_cast<size_t>( outFocus ) - ( isEditing ? 1 : 0 );
+                const bool onNewSave = isEditing && outFocus < extraEntries;
+                if ( !onNewSave && outFocus >= extraEntries ) {
+                    const size_t listIdx = static_cast<size_t>( outFocus - extraEntries );
                     if ( listIdx < lists.size() ) {
                         const std::string targetPath = lists[listIdx].filename;
                         const std::string msg = std::string( _( "Are you sure you want to delete file:" ) ) + "\n" + System::GetStem( targetPath );
@@ -406,8 +410,25 @@ namespace
                 continue;
             }
             if ( selected >= 0 && static_cast<size_t>( selected ) < labels.size() ) {
-                const bool newSave = isEditing && selected == 0;
-                return newSave ? lastfile : lists[static_cast<size_t>( selected ) - ( isEditing ? 1 : 0 )].filename;
+                if ( isEditing && selected == 0 ) {
+                    return lastfile;
+                }
+                if ( isEditing && selected == 1 ) {
+                    std::string customName = System::GetStem( lastfile );
+                    const fheroes2::Text titleTxt( header, fheroes2::FontType::normalYellow() );
+                    const fheroes2::Text bodyTxt( _( "Enter save file name:" ), fheroes2::FontType::normalWhite() );
+                    if ( Dialog::inputString( titleTxt, bodyTxt, customName, 48, false, {} ) ) {
+                        customName.erase( std::remove_if( customName.begin(), customName.end(),
+                                                          []( const unsigned char ch ) { return ch == '/' || ch == '\\' || ch == ':'; } ),
+                                          customName.end() );
+                        if ( !customName.empty() ) {
+                            return System::concatPath( Game::GetSaveDir(), customName + Game::GetSaveFileExtension() );
+                        }
+                    }
+                    initial = 1;
+                    continue;
+                }
+                return lists[static_cast<size_t>( selected - extraEntries )].filename;
             }
             return {};
         }

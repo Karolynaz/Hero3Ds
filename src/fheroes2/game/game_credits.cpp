@@ -46,6 +46,16 @@
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "version.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -704,6 +714,180 @@ namespace
 
 void Game::ShowCredits( const bool keepMainMenuBorders )
 {
+#if defined( TARGET_NINTENDO_3DS )
+    (void)keepMainMenuBorders;
+    fheroes2::Display & display = fheroes2::Display::instance();
+    const CursorRestorer cursorRestorer( false );
+    fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+    const fheroes2::Scope3DSNativeDialog nativeScope( true );
+    fheroes2::set3DSDialogDimBackground( false );
+    fheroes2::set3DSDialogCancelable( true );
+    fheroes2::set3DSDialogCustomNav( true );
+    fheroes2::set3DSDialogFocus( nullptr );
+
+    AudioManager::PlayMusicAsync( MUS::VICTORY, Music::PlaybackMode::REWIND_AND_PLAY_INFINITE );
+
+    const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+    const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+    const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+    struct CreditsEntry
+    {
+        const char * text;
+        bool isHeader;
+    };
+    const std::vector<CreditsEntry> entries{
+        { "Heroes3ds", true },
+        { "Nintendo 3DS Port of fheroes2", false },
+        { "", false },
+        { "fheroes2 Engine Core Team", true },
+        { "Ihar Hubchyk - Project Coordination", false },
+        { "Sergei Ivanov - Core Development", false },
+        { "Ivan Shibanov - Development", false },
+        { "Igor Tsivilko - QA and Support", false },
+        { "Andrey Afletdinov - Original Author", false },
+        { "And many open-source contributors", false },
+        { "", false },
+        { "The Price of Loyalty", true },
+        { "Cyberlore Studios", false },
+        { "Jim DuBois, Scott F. Warren", false },
+        { "New World Computing", false },
+        { "", false },
+        { "The Succession Wars", true },
+        { "Jon Van Caneghem - Designer", false },
+        { "Phil Steinmeyer - Lead Programmer", false },
+        { "Rob King, Paul Romero, Steve Baca", false },
+        { "Music and Sound Design", false },
+        { "", false },
+        { "Thank you for playing!", true },
+    };
+
+    const fheroes2::Rect textRoi{ 22, 46, 342, 172 };
+    constexpr int32_t lineHeight = 16;
+    const int32_t contentH = static_cast<int32_t>( entries.size() ) * lineHeight + textRoi.height;
+    const int32_t maxScroll = std::max<int32_t>( 0, contentH - textRoi.height );
+    double scroll = 0.0;
+    bool autoScroll = true;
+
+    const fheroes2::Rect btnBackRect{ 60, 240 + 188, 200, 32 };
+    fheroes2::Sprite backDef, backFoc, backPrs, backDis;
+    fheroes2::make3DSButtonSprites( _( "Back" ), btnBackRect.width, btnBackRect.height, backDef, backFoc, backPrs, backDis );
+    bool backPressed = false;
+
+    const auto drawTop = [&]() {
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, "Heroes3ds (" ENGINE_VERSION ")" );
+        fheroes2::Fill( display, 16, 40, 354, 184, colorCardBg );
+        fheroes2::DrawRect( display, { 16, 40, 354, 184 }, colorBronze );
+
+        const int32_t scrollPx = static_cast<int32_t>( std::lround( scroll ) );
+        int32_t y = textRoi.y + 4 - scrollPx;
+        for ( const auto & entry : entries ) {
+            if ( entry.text[0] != '\0' && y + lineHeight >= textRoi.y && y <= textRoi.y + textRoi.height ) {
+                fheroes2::Text txt( entry.text, entry.isHeader ? fheroes2::FontType::normalYellow() : fheroes2::FontType::smallWhite() );
+                if ( txt.width() > textRoi.width ) {
+                    txt.fitToOneRow( textRoi.width );
+                }
+                txt.drawInRoi( textRoi.x + ( textRoi.width - txt.width() ) / 2, y, textRoi.width, display, textRoi );
+            }
+            y += lineHeight;
+        }
+        if ( maxScroll > 0 ) {
+            fheroes2::draw3DSScrollbar( display, { 376, 40, 10, 184 }, scrollPx, maxScroll, textRoi.height, contentH );
+        }
+    };
+
+    const auto drawBottom = [&]() {
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Credits" ) );
+        const fheroes2::Rect showcase{ 18, 240 + 46, 284, 106 };
+        fheroes2::Fill( display, showcase.x, showcase.y, showcase.width, showcase.height, colorCardBg );
+        fheroes2::DrawRect( display, showcase, colorGold );
+
+        const fheroes2::Sprite & drag = Assets::getImage( ICN::DRAGBLAK, 5 );
+        const fheroes2::Sprite & pal = Assets::getImage( ICN::PALADIN2, 23 );
+        const fheroes2::Sprite & cyc = Assets::getImage( ICN::CYCLOPS, 38 );
+        fheroes2::Blit( drag, display, showcase.x + 12, showcase.y + ( showcase.height - drag.height() ) / 2 );
+        fheroes2::Blit( pal, display, showcase.x + ( showcase.width - pal.width() ) / 2, showcase.y + ( showcase.height - pal.height() ) / 2 );
+        fheroes2::Blit( cyc, display, showcase.x + showcase.width - cyc.width() - 12, showcase.y + ( showcase.height - cyc.height() ) / 2 );
+
+        const fheroes2::Text hint( _( "Circle Pad / D-Pad: Scroll" ), fheroes2::FontType::smallYellow() );
+        hint.draw( ( 320 - hint.width() ) / 2, 240 + 162, display );
+
+        fheroes2::Copy( backPressed ? backPrs : backFoc, 0, 0, display, btnBackRect.x, btnBackRect.y, btnBackRect.width, btnBackRect.height );
+    };
+
+    drawTop();
+    drawBottom();
+    display.render();
+
+    LocalEvent & le = LocalEvent::Get();
+    le.reset();
+    fheroes2::Time frameTimer;
+    int32_t lastScrollPx = 0;
+
+    while ( le.HandleEvents() ) {
+        const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+        frameTimer.reset();
+
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        circlePosition cpad{};
+        hidCircleRead( &cpad );
+
+        if ( down & ( KEY_A | KEY_B | KEY_START | KEY_SELECT ) ) {
+            break;
+        }
+
+        if ( std::abs( cpad.dy ) > 18 ) {
+            autoScroll = false;
+            scroll = std::clamp( scroll - ( cpad.dy / 156.0 ) * 160.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+        }
+        else if ( held & KEY_DUP ) {
+            autoScroll = false;
+            scroll = std::clamp( scroll - 120.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+        }
+        else if ( held & KEY_DDOWN ) {
+            autoScroll = false;
+            scroll = std::clamp( scroll + 120.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+        }
+        else if ( autoScroll ) {
+            scroll += 18.0 * dt;
+            if ( scroll >= static_cast<double>( maxScroll ) ) {
+                scroll = 0.0;
+            }
+        }
+
+        bool bottomDirty = false;
+        if ( down & KEY_TOUCH ) {
+            touchPosition tp{};
+            hidTouchRead( &tp );
+            const fheroes2::Point pt( tp.px, tp.py + 240 );
+            if ( btnBackRect & pt ) {
+                backPressed = true;
+                bottomDirty = true;
+            }
+        }
+        else if ( !( held & KEY_TOUCH ) && backPressed ) {
+            break;
+        }
+
+        const int32_t curScrollPx = static_cast<int32_t>( std::lround( scroll ) );
+        const bool topDirty = ( curScrollPx != lastScrollPx );
+        if ( topDirty ) {
+            lastScrollPx = curScrollPx;
+            drawTop();
+        }
+        if ( bottomDirty ) {
+            drawBottom();
+        }
+        if ( topDirty || bottomDirty ) {
+            display.render();
+        }
+    }
+
+    screenRestorer.restore();
+    display.render();
+    return;
+#else
     // Credits are shown in the place of Main Menu background which is correctly resized.
     // We get the Main Menu background ROI to use it for credits ROI and leave borders unchanged.
     const fheroes2::Sprite & mainMenuBackground = Assets::getImage( ICN::HEROES, 0 );
@@ -818,4 +1002,5 @@ void Game::ShowCredits( const bool keepMainMenuBorders )
     else {
         fheroes2::fadeOutDisplay();
     }
+#endif
 }

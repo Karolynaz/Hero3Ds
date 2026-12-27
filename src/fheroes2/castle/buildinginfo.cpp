@@ -55,6 +55,19 @@
 #include "ui_constants.h"
 #include "ui_dialog.h"
 #include "ui_text.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <cmath>
+#include <cstdlib>
+
+#include <vector>
+
+#include "kingdom.h"
+#include "timing.h"
+#include "ui_3ds.h"
+#endif
 
 namespace
 {
@@ -440,6 +453,275 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
 
     const CursorRestorer cursorRestorer( buttons, Cursor::POINTER );
 
+#if defined( TARGET_NINTENDO_3DS )
+    fheroes2::Display & display = fheroes2::Display::instance();
+    fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+    const fheroes2::Scope3DSNativeDialog nativeScope( true );
+    fheroes2::set3DSDialogDimBackground( false );
+    fheroes2::set3DSDialogCancelable( true );
+    fheroes2::set3DSDialogCustomNav( true );
+    fheroes2::set3DSDialogFocus( nullptr );
+
+    const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+    const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+    const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+    std::string extendedDescription = description;
+    if ( BuildingStatus::ALLOW_BUILD != _status ) {
+        const std::string & ext = GetConditionDescription();
+        if ( !ext.empty() && ext != description ) {
+            extendedDescription.append( "\n\n" );
+            extendedDescription.append( ext );
+        }
+    }
+
+    std::string requirement;
+    if ( _status != BuildingStatus::BUILD_DISABLE ) {
+        requirement = fheroes2::getBuildingRequirementString( castle.GetRace(), static_cast<BuildingType>( _buildingType ) );
+    }
+    if ( !requirement.empty() ) {
+        extendedDescription.append( "\n\n" );
+        extendedDescription.append( _( "Requires:" ) );
+        extendedDescription.append( "\n" );
+        extendedDescription.append( requirement );
+    }
+
+    const fheroes2::Rect textArea{ 22, 114, 344, 108 };
+    fheroes2::Text descText( extendedDescription, fheroes2::FontType::smallWhite() );
+    const int32_t totalTextH = descText.height( textArea.width );
+    const int32_t maxScroll = std::max<int32_t>( 0, totalTextH - textArea.height );
+    double scroll = 0.0;
+
+    const Funds cost = PaymentConditions::BuyBuilding( castle.GetRace(), _buildingType );
+    const Funds & kingdomFunds = castle.GetKingdom().GetFunds();
+    const bool canBuild = ( BuildingStatus::ALLOW_BUILD == castle.CheckBuyBuilding( _buildingType ) );
+
+    struct CostEntry
+    {
+        int iconIdx;
+        int32_t amount;
+        bool enough;
+    };
+    std::vector<CostEntry> costEntries;
+    const std::array<std::pair<int, int32_t>, 7> allRes{ {
+        { 0, cost.wood },
+        { 2, cost.ore },
+        { 1, cost.mercury },
+        { 3, cost.sulfur },
+        { 4, cost.crystal },
+        { 5, cost.gems },
+        { 6, cost.gold },
+    } };
+    const std::array<int32_t, 7> haveRes{ kingdomFunds.wood, kingdomFunds.mercury, kingdomFunds.ore, kingdomFunds.sulfur, kingdomFunds.crystal, kingdomFunds.gems, kingdomFunds.gold };
+    for ( const auto & [iconIdx, amt] : allRes ) {
+        if ( amt > 0 ) {
+            costEntries.push_back( { iconIdx, amt, haveRes[iconIdx] >= amt } );
+        }
+    }
+
+    const fheroes2::Rect btnBuildRect{ 18, 240 + 188, 136, 32 };
+    const fheroes2::Rect btnCancelRect{ 166, 240 + 188, 136, 32 };
+    const fheroes2::Rect btnOkRect{ 60, 240 + 188, 200, 32 };
+
+    fheroes2::Sprite buildDef, buildFoc, buildPrs, buildDis;
+    fheroes2::Sprite cancelDef, cancelFoc, cancelPrs, cancelDis;
+    fheroes2::Sprite okDef, okFoc, okPrs, okDis;
+    if ( buttons ) {
+        fheroes2::make3DSButtonSprites( _( "Build" ), btnBuildRect.width, btnBuildRect.height, buildDef, buildFoc, buildPrs, buildDis );
+        fheroes2::make3DSButtonSprites( _( "Cancel" ), btnCancelRect.width, btnCancelRect.height, cancelDef, cancelFoc, cancelPrs, cancelDis );
+    }
+    else {
+        fheroes2::make3DSButtonSprites( _( "Okay" ), btnOkRect.width, btnOkRect.height, okDef, okFoc, okPrs, okDis );
+    }
+
+    int focusIdx = canBuild ? 0 : 1;
+    int pressedBtn = -1;
+
+    const auto drawTop = [&]() {
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, GetName() );
+
+        const fheroes2::Sprite & buildingImage
+            = Assets::getImage( ICN::getBuildingIcnId( castle.GetRace() ), fheroes2::getIndexBuildingSprite( static_cast<BuildingType>( _buildingType ) ) );
+        const int32_t frameW = std::max<int32_t>( 135, buildingImage.width() + 4 );
+        const int32_t frameH = std::max<int32_t>( 57, buildingImage.height() + 4 );
+        const fheroes2::Rect imgFrame{ ( 400 - frameW ) / 2, 42, frameW, frameH };
+        fheroes2::Fill( display, imgFrame.x, imgFrame.y, imgFrame.width, imgFrame.height, colorCardBg );
+        fheroes2::Blit( buildingImage, display, imgFrame.x + ( imgFrame.width - buildingImage.width() ) / 2,
+                        imgFrame.y + ( imgFrame.height - buildingImage.height() ) / 2 );
+        fheroes2::DrawRect( display, imgFrame, colorGold );
+
+        const fheroes2::Rect cardRect{ 16, 108, 356, 118 };
+        fheroes2::Fill( display, cardRect.x, cardRect.y, cardRect.width, cardRect.height, colorCardBg );
+        fheroes2::DrawRect( display, cardRect, colorBronze );
+
+        const int32_t scrollPx = static_cast<int32_t>( std::lround( scroll ) );
+        descText.drawInRoi( textArea.x, textArea.y - scrollPx, textArea.width, display, textArea );
+        if ( maxScroll > 0 ) {
+            fheroes2::draw3DSScrollbar( display, { 378, 108, 10, 118 }, scrollPx, maxScroll, textArea.height, totalTextH );
+        }
+    };
+
+    const auto drawBottom = [&]() {
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, buttons ? _( "Build" ) : _( "Building Info" ) );
+
+        const fheroes2::Rect costBox{ 16, 240 + 44, 288, 130 };
+        fheroes2::Fill( display, costBox.x, costBox.y, costBox.width, costBox.height, colorCardBg );
+        fheroes2::DrawRect( display, costBox, colorBronze );
+
+        const fheroes2::Text costTitle( _( "Cost" ), fheroes2::FontType::normalYellow() );
+        costTitle.draw( ( 320 - costTitle.width() ) / 2, costBox.y + 8, display );
+
+        if ( costEntries.empty() ) {
+            const fheroes2::Text freeTxt( _( "None" ), fheroes2::FontType::normalWhite() );
+            freeTxt.draw( ( 320 - freeTxt.width() ) / 2, costBox.y + 56, display );
+        }
+        else {
+            const int32_t cols = std::min<int32_t>( 3, static_cast<int32_t>( costEntries.size() ) );
+            const int32_t rows = ( static_cast<int32_t>( costEntries.size() ) + cols - 1 ) / cols;
+            const int32_t cellW = costBox.width / cols;
+            const int32_t cellH = std::min<int32_t>( 46, ( costBox.height - 34 ) / std::max<int32_t>( 1, rows ) );
+            for ( size_t i = 0; i < costEntries.size(); ++i ) {
+                const int32_t r = static_cast<int32_t>( i ) / cols;
+                const int32_t c = static_cast<int32_t>( i ) % cols;
+                const int32_t cx = costBox.x + c * cellW + cellW / 2;
+                const int32_t cy = costBox.y + 30 + r * cellH;
+                const fheroes2::Sprite & icon = Assets::getImage( ICN::RESOURCE, costEntries[i].iconIdx );
+                fheroes2::Blit( icon, display, cx - icon.width() / 2, cy + std::max<int32_t>( 0, ( 24 - icon.height() ) / 2 ) );
+                const fheroes2::Text amtTxt( std::to_string( costEntries[i].amount ),
+                                             costEntries[i].enough ? fheroes2::FontType::smallWhite() : fheroes2::FontType::smallYellow() );
+                amtTxt.draw( cx - amtTxt.width() / 2, cy + 25, display );
+            }
+        }
+
+        if ( buttons ) {
+            const fheroes2::Sprite & bSpr = !canBuild ? buildDis : ( pressedBtn == 0 ? buildPrs : ( focusIdx == 0 ? buildFoc : buildDef ) );
+            const fheroes2::Sprite & cSpr = ( pressedBtn == 1 ? cancelPrs : ( focusIdx == 1 ? cancelFoc : cancelDef ) );
+            fheroes2::Copy( bSpr, 0, 0, display, btnBuildRect.x, btnBuildRect.y, btnBuildRect.width, btnBuildRect.height );
+            fheroes2::Copy( cSpr, 0, 0, display, btnCancelRect.x, btnCancelRect.y, btnCancelRect.width, btnCancelRect.height );
+        }
+        else {
+            const fheroes2::Sprite & oSpr = ( pressedBtn == 0 ? okPrs : okFoc );
+            fheroes2::Copy( oSpr, 0, 0, display, btnOkRect.x, btnOkRect.y, btnOkRect.width, btnOkRect.height );
+        }
+    };
+
+    drawTop();
+    drawBottom();
+    display.render();
+
+    bool result = false;
+    LocalEvent & le = LocalEvent::Get();
+    le.reset();
+    fheroes2::Time frameTimer;
+    int32_t lastScrollPx = 0;
+
+    while ( le.HandleEvents() ) {
+        const double dt = std::clamp( frameTimer.getS(), 0.001, 0.05 );
+        frameTimer.reset();
+
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        circlePosition cpad{};
+        hidCircleRead( &cpad );
+
+        bool topDirty = false;
+        bool bottomDirty = false;
+        int activate = -1;
+
+        if ( maxScroll > 0 ) {
+            if ( std::abs( cpad.dy ) > 18 ) {
+                scroll = std::clamp( scroll - ( cpad.dy / 156.0 ) * 160.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+            }
+            if ( held & KEY_DUP ) {
+                scroll = std::clamp( scroll - 120.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+            }
+            else if ( held & KEY_DDOWN ) {
+                scroll = std::clamp( scroll + 120.0 * dt, 0.0, static_cast<double>( maxScroll ) );
+            }
+        }
+
+        if ( down & KEY_B ) {
+            break;
+        }
+
+        if ( buttons ) {
+            if ( ( down & ( KEY_DLEFT | KEY_DRIGHT ) ) && canBuild ) {
+                focusIdx = 1 - focusIdx;
+                bottomDirty = true;
+            }
+            else if ( down & ( KEY_A | KEY_START ) ) {
+                activate = focusIdx;
+            }
+
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( canBuild && ( btnBuildRect & pt ) ) {
+                    focusIdx = 0;
+                    pressedBtn = 0;
+                    bottomDirty = true;
+                }
+                else if ( btnCancelRect & pt ) {
+                    focusIdx = 1;
+                    pressedBtn = 1;
+                    bottomDirty = true;
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                activate = pressedBtn;
+                pressedBtn = -1;
+                bottomDirty = true;
+            }
+
+            if ( activate == 0 && canBuild ) {
+                result = true;
+                break;
+            }
+            if ( activate == 1 ) {
+                break;
+            }
+        }
+        else {
+            if ( down & ( KEY_A | KEY_START | KEY_SELECT ) ) {
+                break;
+            }
+            if ( down & KEY_TOUCH ) {
+                touchPosition tp{};
+                hidTouchRead( &tp );
+                const fheroes2::Point pt( tp.px, tp.py + 240 );
+                if ( btnOkRect & pt ) {
+                    pressedBtn = 0;
+                    bottomDirty = true;
+                }
+            }
+            else if ( !( held & KEY_TOUCH ) && pressedBtn >= 0 ) {
+                break;
+            }
+        }
+
+        const int32_t curScrollPx = static_cast<int32_t>( std::lround( scroll ) );
+        if ( curScrollPx != lastScrollPx ) {
+            lastScrollPx = curScrollPx;
+            topDirty = true;
+        }
+
+        if ( topDirty ) {
+            drawTop();
+        }
+        if ( bottomDirty ) {
+            drawBottom();
+        }
+        if ( topDirty || bottomDirty ) {
+            display.render();
+        }
+    }
+
+    screenRestorer.restore();
+    display.render();
+    return result;
+#else
+
     std::string extendedDescription = description;
 
     if ( BuildingStatus::ALLOW_BUILD != _status ) {
@@ -559,6 +841,7 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
     }
 
     return false;
+#endif
 }
 
 std::string BuildingInfo::GetConditionDescription() const

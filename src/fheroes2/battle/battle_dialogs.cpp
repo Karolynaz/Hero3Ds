@@ -73,6 +73,17 @@
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "ui_window.h"
+#if defined( TARGET_NINTENDO_3DS )
+#define MapEvent CtrSvcMapEvent
+#include <3ds.h>
+#undef MapEvent
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+
+#include "timing.h"
+#endif
 
 namespace
 {
@@ -381,6 +392,82 @@ namespace Battle
 
 void Battle::DialogBattleSettings( const bool isTurnOrderInsideWindow )
 {
+#if defined( TARGET_NINTENDO_3DS )
+    (void)isTurnOrderInsideWindow;
+    Settings & conf = Settings::Get();
+    bool saveConfiguration = false;
+    int initialFocus = 0;
+
+    while ( true ) {
+        const auto onOff = []( const bool enabled ) -> std::string { return enabled ? _( "On" ) : _( "Off" ); };
+        const std::string info = std::string( _( "battleAnimation|Speed" ) ) + ": " + std::to_string( conf.BattleSpeed() ) + "/10\n"
+                                 + _( "Auto Spell Casting" ) + ": " + onOff( conf.BattleAutoSpellcast() ) + "\n"
+                                 + _( "Grid" ) + ": " + onOff( conf.BattleShowGrid() ) + "   "
+                                 + _( "Shadow Movement" ) + ": " + onOff( conf.BattleShowMoveShadow() ) + "\n"
+                                 + _( "Shadow Cursor" ) + ": " + onOff( conf.BattleShowMouseShadow() ) + "   "
+                                 + _( "Movement Area" ) + ": " + onOff( conf.isBattleMovementAreaHighlightEnabled() ) + "\n"
+                                 + _( "Damage Info" ) + ": " + onOff( conf.isBattleShowDamageInfoEnabled() ) + "\n\n"
+                                 + _( "Select an option to toggle or cycle it.\nPress B to return to battle." );
+
+        const std::vector<std::string> labels{
+            std::string( _( "Battle Speed" ) ) + ": " + std::to_string( conf.BattleSpeed() ),
+            std::string( _( "Auto Spell Casting" ) ) + ": " + onOff( conf.BattleAutoSpellcast() ),
+            std::string( _( "Grid" ) ) + ": " + onOff( conf.BattleShowGrid() ),
+            std::string( _( "Shadow Movement" ) ) + ": " + onOff( conf.BattleShowMoveShadow() ),
+            std::string( _( "Shadow Cursor" ) ) + ": " + onOff( conf.BattleShowMouseShadow() ),
+            std::string( _( "Movement Area" ) ) + ": " + onOff( conf.isBattleMovementAreaHighlightEnabled() ),
+            std::string( _( "Damage Info" ) ) + ": " + onOff( conf.isBattleShowDamageInfoEnabled() ),
+            _( "Audio Settings" ),
+        };
+
+        const int choice = fheroes2::show3DSMenu( _( "Battle Options" ), labels, {}, true, info, initialFocus );
+        if ( choice < 0 ) {
+            break;
+        }
+        initialFocus = choice;
+        switch ( choice ) {
+        case 0:
+            conf.SetBattleSpeed( conf.BattleSpeed() % 10 + 1 );
+            Game::UpdateGameSpeed();
+            saveConfiguration = true;
+            break;
+        case 1:
+            conf.setBattleAutoSpellcast( !conf.BattleAutoSpellcast() );
+            saveConfiguration = true;
+            break;
+        case 2:
+            conf.SetBattleGrid( !conf.BattleShowGrid() );
+            saveConfiguration = true;
+            break;
+        case 3:
+            conf.SetBattleMovementShaded( !conf.BattleShowMoveShadow() );
+            saveConfiguration = true;
+            break;
+        case 4:
+            conf.SetBattleMouseShaded( !conf.BattleShowMouseShadow() );
+            saveConfiguration = true;
+            break;
+        case 5:
+            conf.setHighlightBattleMovementArea( !conf.isBattleMovementAreaHighlightEnabled() );
+            saveConfiguration = true;
+            break;
+        case 6:
+            conf.setBattleDamageInfo( !conf.isBattleShowDamageInfoEnabled() );
+            saveConfiguration = true;
+            break;
+        case 7:
+            saveConfiguration |= fheroes2::show3DSAudioSettings( false );
+            break;
+        default:
+            break;
+        }
+    }
+
+    if ( saveConfiguration ) {
+        conf.Save( Settings::configFileName );
+    }
+    return;
+#else
     // We should make file writing only once.
     bool saveConfiguration = false;
     const Settings & conf = Settings::Get();
@@ -412,6 +499,7 @@ void Battle::DialogBattleSettings( const bool isTurnOrderInsideWindow )
     if ( saveConfiguration ) {
         conf.Save( Settings::configFileName );
     }
+#endif
 }
 
 void Battle::GetSummaryParams( const uint32_t res1, const uint32_t res2, const HeroBase * hero, const uint32_t exp, const uint32_t surrenderCost,
@@ -914,6 +1002,88 @@ bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<A
 
 void Battle::Arena::DialogBattleNecromancy( const uint32_t raiseCount )
 {
+#if defined( TARGET_NINTENDO_3DS )
+    Cursor::Get().SetThemes( Cursor::POINTER );
+    fheroes2::Display & display = fheroes2::Display::instance();
+    fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+    const fheroes2::Scope3DSNativeDialog nativeScope( true );
+    fheroes2::set3DSDialogDimBackground( false );
+    fheroes2::set3DSDialogCancelable( true );
+    fheroes2::set3DSDialogCustomNav( true );
+    fheroes2::set3DSDialogFocus( nullptr );
+
+    const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+    const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+    const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+    const Monster mons( Monster::SKELETON );
+    std::string msg = _( "Practicing the dark arts of necromancy, you are able to raise %{count} of the enemy's dead to return under your service as %{monster}." );
+    StringReplace( msg, "%{count}", raiseCount );
+    StringReplace( msg, "%{monster}", mons.GetPluralName( raiseCount ) );
+
+    fheroes2::ButtonSprite btnOk = fheroes2::make3DSButton( _( "Okay" ), { 60, 240 + 184, 200, 34 } );
+
+    Game::PlayPickupSound();
+
+    // Top screen
+    fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, _( "Necromancy!" ) );
+    const fheroes2::Rect cardRect{ 18, 42, 364, 180 };
+    fheroes2::Fill( display, cardRect.x, cardRect.y, cardRect.width, cardRect.height, colorCardBg );
+    fheroes2::DrawRect( display, cardRect, colorBronze );
+
+    const fheroes2::Sprite & monsterSprite = Assets::getImage( ICN::MONS32, mons.GetSpriteIndex() );
+    if ( !monsterSprite.empty() ) {
+        fheroes2::Image enlarged( monsterSprite.width() * 2, monsterSprite.height() * 2 );
+        enlarged.reset();
+        fheroes2::Resize( monsterSprite, enlarged );
+        fheroes2::Blit( enlarged, display, ( 400 - enlarged.width() ) / 2, cardRect.y + 12 );
+    }
+
+    const fheroes2::Text msgText( msg, fheroes2::FontType::normalWhite() );
+    msgText.draw( cardRect.x + 14, cardRect.y + 88, cardRect.width - 28, display );
+
+    // Bottom screen
+    fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Raised Undead" ) );
+    const fheroes2::Rect summaryRect{ 28, 240 + 68, 264, 72 };
+    fheroes2::Fill( display, summaryRect.x, summaryRect.y, summaryRect.width, summaryRect.height, colorCardBg );
+    fheroes2::DrawRect( display, summaryRect, colorGold );
+
+    const std::string raisedLabel = "+" + std::to_string( raiseCount ) + " " + mons.GetPluralName( raiseCount );
+    fheroes2::Text raisedText( raisedLabel, fheroes2::FontType::normalYellow() );
+    raisedText.fitToOneRow( summaryRect.width - 16 );
+    raisedText.draw( ( 320 - raisedText.width() ) / 2, summaryRect.y + ( summaryRect.height - raisedText.height() ) / 2, display );
+
+    btnOk.draw();
+    display.render();
+
+    LocalEvent & le = LocalEvent::Get();
+    le.reset();
+    bool pressed = false;
+    while ( le.HandleEvents() ) {
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        if ( down & ( KEY_A | KEY_B | KEY_START | KEY_SELECT ) ) {
+            break;
+        }
+        if ( down & KEY_TOUCH ) {
+            touchPosition tp{};
+            hidTouchRead( &tp );
+            const fheroes2::Point pt( tp.px, tp.py + 240 );
+            if ( btnOk.area() & pt ) {
+                pressed = true;
+                btnOk.drawOnState( true );
+                display.render();
+            }
+        }
+        else if ( !( held & KEY_TOUCH ) && pressed ) {
+            break;
+        }
+    }
+
+    screenRestorer.restore();
+    display.render();
+    return;
+#else
     // Set the cursor image. This dialog does not require a cursor restorer.
     Cursor::Get().SetThemes( Cursor::POINTER );
 
@@ -979,6 +1149,7 @@ void Battle::Arena::DialogBattleNecromancy( const uint32_t raiseCount )
 
         updateAnimation( display, sequenceId, sequence, animationRoi );
     }
+#endif
 }
 
 int Battle::Arena::DialogBattleHero( HeroBase & hero, const bool buttons, Status & status ) const
@@ -1272,6 +1443,185 @@ bool Battle::DialogBattleSurrender( const HeroBase & hero, uint32_t cost, Kingdo
         return false;
     }
 
+#if defined( TARGET_NINTENDO_3DS )
+    fheroes2::Display & display = fheroes2::Display::instance();
+    Cursor::Get().SetThemes( Cursor::POINTER );
+    fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+    const fheroes2::Scope3DSNativeDialog nativeScope( true );
+    fheroes2::set3DSDialogDimBackground( false );
+    fheroes2::set3DSDialogCancelable( true );
+    fheroes2::set3DSDialogCustomNav( true );
+    fheroes2::set3DSDialogFocus( nullptr );
+
+    const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+    const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+    const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+    std::string title = hero.isCaptain() ? _( "Captain of %{name}" ) : _( "%{name}" );
+    StringReplace( title, "%{name}", hero.GetName() );
+
+    std::string quote = _( "\"I will accept your surrender and grant you and your troops safe passage for the price of %{price} gold.\"" );
+    StringReplace( quote, "%{price}", cost );
+
+    const std::array<fheroes2::Rect, 3> btnRects{ {
+        { 24, 240 + 54, 272, 34 },
+        { 24, 240 + 104, 272, 34 },
+        { 24, 240 + 154, 272, 34 },
+    } };
+    const std::array<std::string, 3> btnLabels{ _( "Accept" ), _( "Marketplace" ), _( "Decline" ) };
+
+    struct BtnSprites
+    {
+        fheroes2::Sprite def;
+        fheroes2::Sprite foc;
+        fheroes2::Sprite prs;
+        fheroes2::Sprite dis;
+    };
+    std::array<BtnSprites, 3> btnSprites;
+    for ( size_t i = 0; i < 3; ++i ) {
+        fheroes2::make3DSButtonSprites( btnLabels[i], btnRects[i].width, btnRects[i].height, btnSprites[i].def, btnSprites[i].foc, btnSprites[i].prs, btnSprites[i].dis );
+    }
+
+    const auto getEnabled = [&]( const size_t i ) -> bool {
+        const bool canAfford = kingdom.AllowPayment( Funds( Resource::GOLD, cost ) );
+        if ( i == 0 ) {
+            return canAfford;
+        }
+        if ( i == 1 ) {
+            return ( kingdom.GetCountMarketplace() > 0 ) && !canAfford;
+        }
+        return true;
+    };
+
+    int focusIdx = getEnabled( 0 ) ? 0 : ( getEnabled( 1 ) ? 1 : 2 );
+    int pressedIdx = -1;
+
+    const auto drawAll = [&]() {
+        const uint32_t currentGold = static_cast<uint32_t>( std::max<int32_t>( 0, kingdom.GetFunds().gold ) );
+        const bool canAfford = kingdom.AllowPayment( Funds( Resource::GOLD, cost ) );
+
+        // Top screen
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, title );
+
+        const fheroes2::Rect portraitFrame{ 18, 46, 109, 101 };
+        fheroes2::Fill( display, portraitFrame.x, portraitFrame.y, portraitFrame.width, portraitFrame.height, colorCardBg );
+        hero.PortraitRedraw( portraitFrame.x + 4, portraitFrame.y + 4, PORT_BIG, display );
+        fheroes2::DrawRect( display, portraitFrame, colorGold );
+
+        const fheroes2::Text quoteText( quote, fheroes2::FontType::normalWhite() );
+        quoteText.draw( 138, 48, 244, display );
+
+        const fheroes2::Rect costCard{ 18, 158, 364, 66 };
+        fheroes2::Fill( display, costCard.x, costCard.y, costCard.width, costCard.height, colorCardBg );
+        fheroes2::DrawRect( display, costCard, canAfford ? colorGold : colorBronze );
+
+        std::string costStr = std::string( _( "Ransom Cost: " ) ) + std::to_string( cost ) + " " + _( "Gold" );
+        fheroes2::Text costText( costStr, fheroes2::FontType::normalYellow() );
+        costText.draw( ( 400 - costText.width() ) / 2, costCard.y + 8, display );
+
+        std::string goldStr = std::string( _( "Your Gold: " ) ) + std::to_string( currentGold );
+        fheroes2::Text goldText( goldStr, fheroes2::FontType::normalWhite() );
+        goldText.draw( ( 400 - goldText.width() ) / 2, costCard.y + 27, display );
+
+        if ( !canAfford ) {
+            std::string lackStr = _( "Not enough gold (%{gold})" );
+            StringReplace( lackStr, "%{gold}", cost - currentGold );
+            fheroes2::Text lackText( lackStr, fheroes2::FontType::smallWhite() );
+            lackText.draw( ( 400 - lackText.width() ) / 2, costCard.y + 47, display );
+        }
+
+        // Bottom screen
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Surrender" ) );
+        for ( size_t i = 0; i < 3; ++i ) {
+            const bool en = getEnabled( i );
+            const fheroes2::Sprite & spr = !en ? btnSprites[i].dis : ( pressedIdx == static_cast<int>( i ) ? btnSprites[i].prs : ( focusIdx == static_cast<int>( i ) ? btnSprites[i].foc : btnSprites[i].def ) );
+            fheroes2::Copy( spr, 0, 0, display, btnRects[i].x, btnRects[i].y, btnRects[i].width, btnRects[i].height );
+        }
+    };
+
+    const auto moveFocus = [&]( const int dir ) {
+        for ( int step = 1; step <= 3; ++step ) {
+            const int candidate = ( focusIdx + dir * step + 3 ) % 3;
+            if ( getEnabled( static_cast<size_t>( candidate ) ) ) {
+                focusIdx = candidate;
+                break;
+            }
+        }
+    };
+
+    drawAll();
+    display.render();
+
+    bool result = false;
+    LocalEvent & le = LocalEvent::Get();
+    le.reset();
+
+    while ( le.HandleEvents() ) {
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        bool dirty = false;
+        int activate = -1;
+
+        if ( down & KEY_B ) {
+            break;
+        }
+        if ( down & KEY_DUP ) {
+            moveFocus( -1 );
+            dirty = true;
+        }
+        else if ( down & KEY_DDOWN ) {
+            moveFocus( 1 );
+            dirty = true;
+        }
+        else if ( down & ( KEY_A | KEY_START ) ) {
+            if ( getEnabled( static_cast<size_t>( focusIdx ) ) ) {
+                activate = focusIdx;
+            }
+        }
+
+        if ( down & KEY_TOUCH ) {
+            touchPosition tp{};
+            hidTouchRead( &tp );
+            const fheroes2::Point pt( tp.px, tp.py + 240 );
+            for ( size_t i = 0; i < 3; ++i ) {
+                if ( getEnabled( i ) && ( btnRects[i] & pt ) ) {
+                    focusIdx = static_cast<int>( i );
+                    pressedIdx = static_cast<int>( i );
+                    dirty = true;
+                    break;
+                }
+            }
+        }
+        else if ( !( held & KEY_TOUCH ) && pressedIdx >= 0 ) {
+            activate = pressedIdx;
+            pressedIdx = -1;
+            dirty = true;
+        }
+
+        if ( activate == 0 && getEnabled( 0 ) ) {
+            result = true;
+            break;
+        }
+        if ( activate == 1 && getEnabled( 1 ) ) {
+            Dialog::Marketplace( kingdom, false );
+            focusIdx = getEnabled( 0 ) ? 0 : ( getEnabled( 1 ) ? 1 : 2 );
+            le.reset();
+            dirty = true;
+        }
+        else if ( activate == 2 ) {
+            break;
+        }
+
+        if ( dirty ) {
+            drawAll();
+            display.render();
+        }
+    }
+
+    screenRestorer.restore();
+    display.render();
+    return result;
+#else
     fheroes2::Display & display = fheroes2::Display::instance();
     LocalEvent & le = LocalEvent::Get();
     const Settings & conf = Settings::Get();
@@ -1396,4 +1746,5 @@ bool Battle::DialogBattleSurrender( const HeroBase & hero, uint32_t cost, Kingdo
     }
 
     return result;
+#endif
 }

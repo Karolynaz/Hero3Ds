@@ -53,6 +53,7 @@
 #define MapEvent CtrSvcMapEvent
 #include <3ds.h>
 #undef MapEvent
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -499,6 +500,196 @@ bool Dialog::inputString( const fheroes2::TextBase & title, const fheroes2::Text
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
+
+#if defined( TARGET_NINTENDO_3DS )
+    fheroes2::ImageRestorer screenRestorer( display, 0, 0, display.width(), display.height() );
+    const fheroes2::Scope3DSNativeDialog nativeScope( true );
+    fheroes2::set3DSDialogDimBackground( false );
+    fheroes2::set3DSDialogCancelable( true );
+    fheroes2::set3DSDialogCustomNav( true );
+    fheroes2::set3DSDialogFocus( nullptr );
+
+    const uint8_t colorCardBg = fheroes2::GetColorId( 0x24, 0x14, 0x0A );
+    const uint8_t colorGold = fheroes2::GetColorId( 0xE8, 0xC4, 0x58 );
+    const uint8_t colorBronze = fheroes2::GetColorId( 0x8C, 0x62, 0x28 );
+
+    if ( charLimit > 0 && result.size() > charLimit ) {
+        result.resize( charLimit );
+    }
+
+    const std::string headerText = title.empty() ? std::string( _( "Text Input" ) ) : title.text();
+    const std::string bodyStr = body.text();
+
+    const std::array<fheroes2::Rect, 3> btnRects{ {
+        { 24, 240 + 54, 272, 34 },
+        { 24, 240 + 104, 272, 34 },
+        { 24, 240 + 154, 272, 34 },
+    } };
+    const std::array<std::string, 3> btnLabels{ _( "Edit Text" ), _( "Okay" ), _( "Cancel" ) };
+
+    struct BtnSprites
+    {
+        fheroes2::Sprite def;
+        fheroes2::Sprite foc;
+        fheroes2::Sprite prs;
+        fheroes2::Sprite dis;
+    };
+    std::array<BtnSprites, 3> btnSprites;
+    for ( size_t i = 0; i < 3; ++i ) {
+        fheroes2::make3DSButtonSprites( btnLabels[i], btnRects[i].width, btnRects[i].height, btnSprites[i].def, btnSprites[i].foc, btnSprites[i].prs, btnSprites[i].dis );
+    }
+
+    const auto isEnabled = [&]( const size_t i ) -> bool { return ( i == 1 ) ? !result.empty() : true; };
+
+    int focusIdx = result.empty() ? 0 : 1;
+    int pressedIdx = -1;
+
+    const auto drawAll = [&]() {
+        // Top screen
+        fheroes2::draw3DSPanel( { 0, 0, 400, 240 }, headerText );
+        int32_t previewY = 50;
+        if ( !bodyStr.empty() ) {
+            const fheroes2::Text bTxt( bodyStr, fheroes2::FontType::normalWhite(), textLanguage );
+            bTxt.draw( 20, 44, 360, display );
+            previewY = std::clamp<int32_t>( 44 + bTxt.height( 360 ) + 14, 70, 130 );
+        }
+
+        const fheroes2::Rect previewBox{ 20, previewY, 360, isMultiLine ? std::max<int32_t>( 64, 224 - previewY ) : 58 };
+        fheroes2::Fill( display, previewBox.x, previewBox.y, previewBox.width, previewBox.height, colorCardBg );
+        fheroes2::DrawRect( display, previewBox, colorGold );
+
+        if ( result.empty() ) {
+            const fheroes2::Text placeholder( _( "(Tap Edit Text to enter text)" ), fheroes2::FontType::smallWhite() );
+            placeholder.draw( previewBox.x + ( previewBox.width - placeholder.width() ) / 2, previewBox.y + ( previewBox.height - placeholder.height() ) / 2, display );
+        }
+        else if ( isMultiLine ) {
+            const fheroes2::Text previewTxt( result, fheroes2::FontType::normalYellow(), textLanguage );
+            previewTxt.drawInRoi( previewBox.x + 10, previewBox.y + 8, previewBox.width - 20, display,
+                                  { previewBox.x + 6, previewBox.y + 6, previewBox.width - 12, previewBox.height - 12 } );
+        }
+        else {
+            fheroes2::Text previewTxt( result, fheroes2::FontType::normalYellow(), textLanguage );
+            previewTxt.fitToOneRow( previewBox.width - 20 );
+            previewTxt.draw( previewBox.x + ( previewBox.width - previewTxt.width() ) / 2, previewBox.y + ( previewBox.height - previewTxt.height() ) / 2, display );
+        }
+
+        if ( charLimit > 0 ) {
+            const std::string countStr = std::to_string( result.size() ) + " / " + std::to_string( charLimit );
+            const fheroes2::Text countTxt( countStr, fheroes2::FontType::smallWhite() );
+            countTxt.draw( previewBox.x + previewBox.width - countTxt.width(), std::min<int32_t>( 224, previewBox.y + previewBox.height + 6 ), display );
+        }
+
+        // Bottom screen
+        fheroes2::draw3DSPanel( { 0, 240, 320, 240 }, _( "Text Input" ) );
+        for ( size_t i = 0; i < 3; ++i ) {
+            const bool en = isEnabled( i );
+            const fheroes2::Sprite & spr = !en ? btnSprites[i].dis : ( pressedIdx == static_cast<int>( i ) ? btnSprites[i].prs : ( focusIdx == static_cast<int>( i ) ? btnSprites[i].foc : btnSprites[i].def ) );
+            fheroes2::Copy( spr, 0, 0, display, btnRects[i].x, btnRects[i].y, btnRects[i].width, btnRects[i].height );
+        }
+        const fheroes2::Text hint( _( "X: Edit   A: Select   B: Cancel" ), fheroes2::FontType::smallYellow() );
+        hint.draw( ( 320 - hint.width() ) / 2, 240 + 206, display );
+        (void)colorBronze;
+    };
+
+    const auto moveFocus = [&]( const int dir ) {
+        for ( int step = 1; step <= 3; ++step ) {
+            const int candidate = ( focusIdx + dir * step + 3 ) % 3;
+            if ( isEnabled( static_cast<size_t>( candidate ) ) ) {
+                focusIdx = candidate;
+                break;
+            }
+        }
+    };
+
+    drawAll();
+    display.render();
+
+    bool accepted = false;
+    LocalEvent & le = LocalEvent::Get();
+    le.reset();
+
+    while ( le.HandleEvents() ) {
+        const uint32_t down = hidKeysDown();
+        const uint32_t held = hidKeysHeld();
+        bool dirty = false;
+        int activate = -1;
+
+        if ( down & KEY_B ) {
+            break;
+        }
+        if ( down & KEY_DUP ) {
+            moveFocus( -1 );
+            dirty = true;
+        }
+        else if ( down & KEY_DDOWN ) {
+            moveFocus( 1 );
+            dirty = true;
+        }
+        else if ( down & KEY_X ) {
+            focusIdx = 0;
+            activate = 0;
+        }
+        else if ( down & ( KEY_A | KEY_START ) ) {
+            if ( isEnabled( static_cast<size_t>( focusIdx ) ) ) {
+                activate = focusIdx;
+            }
+        }
+
+        if ( down & KEY_TOUCH ) {
+            touchPosition tp{};
+            hidTouchRead( &tp );
+            const fheroes2::Point pt( tp.px, tp.py + 240 );
+            for ( size_t i = 0; i < 3; ++i ) {
+                if ( isEnabled( i ) && ( btnRects[i] & pt ) ) {
+                    focusIdx = static_cast<int>( i );
+                    pressedIdx = static_cast<int>( i );
+                    dirty = true;
+                    break;
+                }
+            }
+        }
+        else if ( !( held & KEY_TOUCH ) && pressedIdx >= 0 ) {
+            activate = pressedIdx;
+            pressedIdx = -1;
+            dirty = true;
+        }
+
+        if ( activate == 0 ) {
+            if ( textLanguage.has_value() ) {
+                const fheroes2::LanguageSwitcher switcher( *textLanguage );
+                fheroes2::openVirtualKeyboard( result, charLimit );
+            }
+            else {
+                fheroes2::openVirtualKeyboard( result, charLimit );
+            }
+            if ( charLimit > 0 && result.size() > charLimit ) {
+                result.resize( charLimit );
+            }
+            focusIdx = result.empty() ? 0 : 1;
+            le.reset();
+            dirty = true;
+        }
+        else if ( activate == 1 && !result.empty() ) {
+            accepted = true;
+            break;
+        }
+        else if ( activate == 2 ) {
+            break;
+        }
+
+        if ( dirty ) {
+            drawAll();
+            display.render();
+        }
+    }
+
+    if ( !accepted ) {
+        result.clear();
+    }
+    screenRestorer.restore();
+    display.render();
+    return accepted;
+#else
 
     result.reserve( ( charLimit == 0 ) ? 48 : charLimit );
     size_t charInsertPos = result.size();

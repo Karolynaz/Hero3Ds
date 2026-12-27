@@ -39,6 +39,10 @@
 #include "tools.h"
 #endif
 
+#if defined( TARGET_NINTENDO_3DS )
+#include <cstdio>
+#endif
+
 #include "logging.h"
 
 namespace
@@ -134,9 +138,14 @@ IStreamBase & IStreamBase::operator>>( uint32_t & v )
 
 IStreamBase & IStreamBase::operator>>( std::string & v )
 {
-    v.resize( get32() );
-
-    std::for_each( v.begin(), v.end(), [this]( char & item ) { item = get8(); } );
+    const uint32_t len = get32();
+    if ( len == 0 ) {
+        v.clear();
+    }
+    else {
+        const std::vector<uint8_t> raw = getRaw( len );
+        v.assign( reinterpret_cast<const char *>( raw.data() ), raw.size() );
+    }
 
     return *this;
 }
@@ -412,6 +421,11 @@ bool StreamFile::open( const std::string & fn, const std::string & mode )
     if ( !_file ) {
         ERROR_LOG( "Error opening file " << fn )
     }
+#if defined( TARGET_NINTENDO_3DS )
+    else {
+        std::setvbuf( _file.get(), nullptr, _IOFBF, 32 * 1024 );
+    }
+#endif
 
     setFail( !_file );
 

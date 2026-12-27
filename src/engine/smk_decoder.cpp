@@ -118,6 +118,16 @@ SMKVideoSequence::SMKVideoSequence( const std::string & filePath )
             if ( const signed char returnValue = smk_enable_audio( _videoFile.get(), i, 1 ); returnValue < 0 ) {
                 ERROR_LOG( "smk_enable_audio() failed with error code: " << static_cast<int>( returnValue ) )
             }
+            else if ( _frameCount > 0 && audioRate[i] > 0 && channelsPerTrack[i] > 0 && audioBitDepth[i] >= 8 ) {
+                const double durationSec = ( static_cast<double>( _frameCount ) * _microsecondsPerFrame ) / 1000000.0;
+                const double estimatedBytes
+                    = durationSec * static_cast<double>( audioRate[i] ) * channelsPerTrack[i] * ( audioBitDepth[i] / 8 ) * 1.1 + audioHeaderSize;
+                constexpr size_t maxReserveBytes = 32u * 1024u * 1024u;
+                const size_t reserveBytes = static_cast<size_t>( std::min( estimatedBytes, static_cast<double>( maxReserveBytes ) ) );
+                if ( reserveBytes > audioHeaderSize ) {
+                    soundBuffer[i].reserve( reserveBytes );
+                }
+            }
         }
     }
 

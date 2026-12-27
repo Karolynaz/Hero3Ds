@@ -684,6 +684,39 @@ namespace Battle
         // Intents are used to confirm actions in combat performed using touch gestures
         BoardActionIntent _boardActionIntent;
 
+        // Cached static cover surface (battleground + movement shadows) to skip per-frame pathfinding and shadow blits
+        uint32_t _battleGroundVersion{ 0 };
+        fheroes2::Image _coverStaticCache;
+        uint32_t _coverStaticCacheBgVersion{ 0 };
+        const Unit * _coverStaticCacheUnit{ nullptr };
+        int32_t _coverStaticCacheUnitHead{ -1 };
+        uint32_t _coverStaticCacheUnitSpeed{ 0 };
+        bool _coverStaticCacheUnitMoved{ false };
+        PlayerColor _coverStaticCacheUnitColor{ PlayerColor::NONE };
+        const Unit * _coverStaticCacheHighlightUnit{ nullptr };
+        uint64_t _coverStaticCacheBoardHash{ 0 };
+        bool _coverStaticCacheMoveShadow{ false };
+        bool _coverStaticCacheGrid{ false };
+        bool _coverStaticCacheValid{ false };
+
+        // Reusable row scratch buffers for RedrawArmies() to avoid per-frame heap allocations
+        std::vector<const Unit *> _rowTroops;
+        std::vector<const Unit *> _rowTroopCounters;
+        std::vector<const Unit *> _rowDownwardMoving;
+        std::vector<const UnitSpellEffectInfo *> _rowOverlays;
+        std::vector<const Unit *> _rowDeadBefore;
+        std::vector<const Unit *> _rowDeadAfter;
+        std::vector<const Unit *> _rowCounterBefore;
+        std::vector<const Unit *> _rowCounterAfter;
+        std::vector<const Unit *> _rowTroopBefore;
+        std::vector<const Unit *> _rowTroopAfter;
+        std::vector<const Unit *> _rowMovingBefore;
+        std::vector<const Unit *> _rowMovingAfter;
+        std::vector<const Unit *> _rowDownBefore;
+        std::vector<const Unit *> _rowDownAfter;
+        std::vector<const UnitSpellEffectInfo *> _rowOverlayBefore;
+        std::vector<const UnitSpellEffectInfo *> _rowOverlayAfter;
+
         class BoardActionIntentUpdater
         {
         public:
